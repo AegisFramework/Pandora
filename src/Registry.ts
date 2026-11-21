@@ -9,15 +9,29 @@ type ComponentClass = typeof Component & {
   _registered?: boolean;
 };
 
-type StateSubscriber<T = unknown> = (newValue: T, oldValue: T | undefined) => void;
-type LifecycleCallback = (component: Component, tag: string) => void;
-type ErrorCallback = (error: Error, component: Component, tag: string, lifecycle: string) => void;
-type MiddlewareType = 'render';
-type RenderType = 'string' | 'lit';
-type Middleware = (component: Component, value: unknown, renderType?: RenderType) => unknown;
-type ComponentLoader = () => Promise<ComponentClass | { default: ComponentClass }>;
+/** Receives `(newValue, oldValue)` whenever a subscribed state key changes. */
+export type StateSubscriber<T = unknown> = (newValue: T, oldValue: T | undefined) => void;
 
-interface ComponentStats {
+/** Receives every component instance (and its tag) passed to `onMount()` / `onUnmount()`. */
+export type LifecycleCallback = (component: Component, tag: string) => void;
+
+/** Receives lifecycle errors routed through `onError()`. */
+export type ErrorCallback = (error: Error, component: Component, tag: string, lifecycle: string) => void;
+
+/** The middleware pipelines `use()` accepts. */
+export type MiddlewareType = 'render';
+
+/** Whether a render value is a plain string template or a lit-html result. */
+export type RenderType = 'string' | 'lit';
+
+/** Transforms a component's render output; return the (possibly new) value. */
+export type Middleware = (component: Component, value: unknown, renderType?: RenderType) => unknown;
+
+/** Resolves a lazy component's class, directly or as a module's `default` export. */
+export type ComponentLoader = () => Promise<ComponentClass | { default: ComponentClass }>;
+
+/** What `stats()` reports for a tag. */
+export interface ComponentStats {
   tag: string;
   instanceCount: number;
   isRegistered: boolean;
@@ -39,7 +53,7 @@ interface ComponentStats {
  * to construct.
  *
  * @example
- * import Registry, { Component, Register } from '@aegis-framework/pandora';
+ * import { Registry, Component, Register } from '@aegis-framework/pandora';
  *
  * @Register('theme-toggle')
  * class ThemeToggle extends Component {
@@ -143,7 +157,7 @@ class Registry {
       this.components[tag]._registered = true;
       this.log(`Registered: <${tag}>`);
     } else {
-      throw new Error('A component with this tag has already been registered. Use the evolve() function to modify the component.');
+      throw new Error(`[Pandora] <${tag}> is already registered. Use Registry.evolve('${tag}', NewClass) to swap its implementation.`);
     }
   }
 
@@ -316,7 +330,7 @@ class Registry {
    */
   static evolve(tag: string, component: ComponentClass, rerender: boolean = false): void {
     if (typeof this.components[tag] === 'undefined') {
-      throw new Error('No component with this tag has been registered. Cannot Evolve.');
+      throw new Error(`[Pandora] Cannot evolve <${tag}>: no component with that tag has been registered.`);
     }
 
     this.implementations[tag] = component;
@@ -377,7 +391,7 @@ class Registry {
   static instances(tag: string, callback: (instance: Element) => void): void;
   static instances(tag: string, callback?: (instance: Element) => void): NodeListOf<Element> | void {
     if (typeof this.components[tag] === 'undefined') {
-      throw new Error('No component with the provided tag has been registered.');
+      throw new Error(`[Pandora] No component with tag <${tag}> has been registered.`);
     }
 
     if (typeof callback === 'function') {
@@ -402,22 +416,22 @@ class Registry {
    * @returns A detached component instance ready to attach.
    *
    * @example
-   * const avatar = Registry.instantiate('user-avatar', {
+   * const avatar = Registry.instantiate<UserAvatar>('user-avatar', {
    *   userId: 'u_42',
    *   size: 48
    * });
    * document.body.appendChild(avatar);
    */
-  static instantiate(tag: string, props: Record<string, any>): Component {
+  static instantiate<T extends Component = Component>(tag: string, props: Record<string, any> = {}): T {
     if (!this.has(tag)) {
-      throw new Error(`No component with tag "${tag}" has been registered.`);
+      throw new Error(`[Pandora] No component with tag <${tag}> has been registered.`);
     }
 
     if (!this.components[tag]._registered) {
       this.register(tag, this.components[tag]);
     }
 
-    const element = document.createElement(this.components[tag].tag) as Component;
+    const element = document.createElement(this.components[tag].tag) as T;
 
     // We always assign as a property. @Attribute and @Property({ attribute })
     // fields mirror through their setters to the correct (possibly renamed)
@@ -778,10 +792,12 @@ class Registry {
    * Registry.stats();
    * // [{ tag: 'my-button', ... }, { tag: 'theme-toggle', ... }]
    */
+  static stats(tag: string): ComponentStats;
+  static stats(): ComponentStats[];
   static stats(tag?: string): ComponentStats | ComponentStats[] {
     if (tag) {
       if (!this.has(tag)) {
-        throw new Error(`No component with tag "${tag}" has been registered.`);
+        throw new Error(`[Pandora] No component with tag <${tag}> has been registered.`);
       }
 
       return {
@@ -969,11 +985,11 @@ class Registry {
    */
   static alias(aliasTag: string, originalTag: string): void {
     if (!this.has(originalTag)) {
-      throw new Error(`Cannot create alias: no component with tag "${originalTag}" has been registered.`);
+      throw new Error(`[Pandora] Cannot alias <${aliasTag}>: no component with tag <${originalTag}> has been registered.`);
     }
 
     if (this.has(aliasTag)) {
-      throw new Error(`Cannot create alias: a component with tag "${aliasTag}" already exists.`);
+      throw new Error(`[Pandora] Cannot alias <${aliasTag}>: a component with that tag already exists.`);
     }
 
     this.aliases[aliasTag] = originalTag;
@@ -1056,7 +1072,7 @@ class Registry {
     this._init();
 
     if (this.has(tag)) {
-      throw new Error(`Cannot register lazy component: a component with tag "${tag}" already exists.`);
+      throw new Error(`[Pandora] Cannot register lazy <${tag}>: a component with that tag already exists.`);
     }
 
     this.lazyLoaders[tag] = loader;

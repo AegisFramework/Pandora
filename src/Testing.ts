@@ -117,16 +117,16 @@ export function resetRegistry(): void {
  * @returns The mounted component once it has finished its first render.
  *
  * @example
- * const el = await mount('my-greeting', document.body, '<span slot="name">Ada</span>');
+ * const el = await mount<MyGreeting>('my-greeting', document.body, '<span slot="name">Ada</span>');
  * expect(el.textContent).toContain('Ada');
  */
-export async function mount(tagName: string, container?: Element, innerHTML?: string): Promise<Component> {
+export async function mount<T extends Component = Component>(tagName: string, container?: Element, innerHTML?: string): Promise<T> {
   const root = container ?? document.body;
   const wrapper = document.createElement('div');
 
   wrapper.innerHTML = `<${tagName}>${innerHTML ?? ''}</${tagName}>`;
 
-  const element = wrapper.firstElementChild as Component;
+  const element = wrapper.firstElementChild as T;
 
   root.appendChild(element);
   await whenReady(element);

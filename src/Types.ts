@@ -67,9 +67,11 @@ export type TemplateFunction = (context: any) => TemplateValue | Promise<Templat
  * Options accepted by the imperative `reactive()` helper when turning a
  * plain field into a tracked one.
  *
- * - `initialValue`: seed the field if it has no value yet.
+ * - `initialValue`: seed the field if it has no value yet. Without it, the
+ *   field keeps whatever value it already holds (a class field initializer).
  * - `render`: set to `false` to opt out of auto-rerender on change.
  * - `onChange`: callback fired after each write, with new and old values.
+ *   Unlike `@Watch`, it fires right away even inside `batch()`.
  * - `equals`: custom equality check; defaults to `===` (strict identity).
  */
 export interface ReactiveOptions {

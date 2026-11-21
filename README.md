@@ -35,6 +35,70 @@ yarn add @aegis-framework/pandora
 bun add @aegis-framework/pandora
 ```
 
+## Setup
+
+Pandora's decorators are standard [TC39 decorators](https://github.com/tc39/proposal-decorators) with decorator metadata -- not TypeScript's legacy `experimentalDecorators`. No browser runs them natively yet, so your toolchain has to compile them.
+
+**TypeScript 5.2 or newer**, with `experimentalDecorators` left off (it's off by default). Turning it on switches TypeScript, Bun, and esbuild to the legacy decorator semantics, and every Pandora decorator will break:
+
+```jsonc
+// tsconfig.json
+{
+  "compilerOptions": {
+    "target": "ES2022",              // or newer
+    "useDefineForClassFields": true  // the default for ES2022+ targets
+    // no "experimentalDecorators"
+  }
+}
+```
+
+**Build tools:**
+
+| Tool | Setup |
+|------|-------|
+| `tsc` 5.2+ | Works as-is |
+| Bun 1.3+ (runtime and `bun build`) | Works as-is |
+| esbuild 0.21+, Vite 5--7 | Works as-is |
+| Vite 8+ | Needs the plugin below -- Vite 8 transforms TypeScript with Oxc, which only compiles legacy decorators |
+
+On Vite 8 and later, run esbuild over your TypeScript first (`bun add -d esbuild`):
+
+```typescript
+// vite.config.ts
+import { defineConfig, type Plugin } from 'vite';
+import { transform } from 'esbuild';
+
+function lowerStandardDecorators(): Plugin {
+  return {
+    name: 'lower-standard-decorators',
+    enforce: 'pre',
+    async transform(code, id) {
+      const path = id.split('?')[0];
+
+      if (!/\.[cm]?tsx?$/.test(path) || !code.includes('@')) {
+        return null;
+      }
+
+      const result = await transform(code, {
+        loader: path.endsWith('x') ? 'tsx' : 'ts',
+        target: 'es2024',
+        sourcefile: path,
+        sourcemap: true,
+        tsconfigRaw: { compilerOptions: { experimentalDecorators: false, useDefineForClassFields: true } },
+      });
+
+      return { code: result.code, map: result.map };
+    },
+  };
+}
+
+export default defineConfig({
+  plugins: [lowerStandardDecorators()],
+});
+```
+
+No build step at all? See [Browser Usage](#browser-usage) and [Non-Decorator Usage](#non-decorator-usage).
+
 ## Quick Start
 
 The simplest component you can build: a prop that auto-renders on change.
@@ -60,7 +124,7 @@ That's all you need. No constructor, no `forceRender()`, no lifecycle boilerplat
 
 ## Decorators Reference
 
-Pandora uses [TC39 Stage 3 decorators](https://github.com/tc39/proposal-decorators), supported in TypeScript 5.0+ and modern build tools (Vite, esbuild, Bun). For environments without decorator support, see [Non-Decorator Usage](#non-decorator-usage).
+Pandora uses standard [TC39 decorators](https://github.com/tc39/proposal-decorators) -- see [Setup](#setup) for the TypeScript and build tool configuration they need. For environments without decorator support, see [Non-Decorator Usage](#non-decorator-usage).
 
 ### @Register(tagName)
 
@@ -157,7 +221,7 @@ class GameScreen extends Component {
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `attribute` | `string \| false` | `false` | Attribute name to sync, or `false` for property-only |
+| `attribute` | `string \| boolean` | `false` | Mirror primitive values to an attribute: `true` uses the field name, a string names the attribute, `false` keeps it property-only |
 | `equals` | `(a, b) => boolean` | `===` | Custom equality check |
 
 **When to use @Property vs @State:**
@@ -241,7 +305,7 @@ table.onRowClick = (row) => console.log('Clicked:', row);
 
 ### @Watch(property)
 
-Method decorator. Runs the decorated method synchronously when a `@State` or `@Attribute` field changes, before the queued render. The method receives `(newValue, oldValue)`.
+Method decorator. Runs the decorated method synchronously when a reactive field (`@State`, `@Attribute`, `@Property`, `@Subscribe`, or one made reactive with `reactive()`) changes, before the queued render. The method receives `(newValue, oldValue)`. Watching a field that isn't reactive logs a one-time warning, since the watcher could never fire.
 
 ```typescript
 @Register('search-box')
@@ -520,8 +584,8 @@ Initial classes are applied on `connectedCallback`, and subsequent updates react
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `isConnected` | `boolean` | True when in the DOM |
-| `isReady` | `boolean` | True after first render + `didMount` complete |
+| `isConnected` | `boolean` | True when in the DOM. Flips as soon as the element is inserted or removed, like the native property. |
+| `isReady` | `boolean` | True once the render and `didMount` / `didReconnect` of the current connection complete; false again as soon as the element is removed |
 | `isFirstMount` | `boolean` | True until first mount completes |
 | `slotContent` | `string` | Original `innerHTML` captured before first render |
 
@@ -574,11 +638,11 @@ Unmount: willUnmount -> didUnmount
 Changes: @Watch callbacks -> didChange -> queued microtask render
 ```
 
-All lifecycle hooks are async. Override only the hooks you need.
+Lifecycle hooks can be sync or `async` -- Pandora awaits whatever they return before moving on. Override only the hooks you need.
 
 | Hook | When it runs | Common use |
 |------|-------------|------------|
-| `willMount()` | Before every render on connect | Setup that must run before the DOM is ready |
+| `willMount()` | On every connect, before that connection's first render | Setup that must run before the DOM is ready |
 | `didMount()` | After the first render only | One-time subscriptions, timers, third-party init |
 | `didReconnect()` | After re-insertion (not first mount) | Refresh data, re-sync state |
 | `willUnmount()` | Before removal | Save state, cancel pending requests |
@@ -590,7 +654,7 @@ Components dispatch DOM events after mount completes and before teardown, which 
 
 | Event | When | `event.detail` |
 |-------|------|----------------|
-| `pandora:ready` | After `didMount` completes (first mount) | `{ firstMount: boolean, tag: string }` |
+| `pandora:ready` | After `didMount` (first mount) or `didReconnect` (later connects) completes | `{ firstMount: boolean, tag: string }` |
 | `pandora:unmount` | Before `willUnmount` runs | `{ tag: string }` |
 
 ```javascript
@@ -604,10 +668,12 @@ document.addEventListener('pandora:unmount', (e) => {
 });
 ```
 
-In lit-html templates or HTML event binding:
+In a lit-html template:
 
-```html
-<game-screen @pandora:ready="onScreenReady"></game-screen>
+```typescript
+render() {
+  return html`<game-screen @pandora:ready=${(event: CustomEvent) => this.onScreenReady(event)}></game-screen>`;
+}
 ```
 
 These events complement `Registry.onMount` / `Registry.onUnmount`. Reach for the DOM events when you want to listen to a specific subtree or respond from a parent component's template; reach for `Registry.onMount` when you need a global observer across every tag.
@@ -1178,6 +1244,8 @@ import { reactive, addDecoratorEffect, addTeardown } from '@aegis-framework/pand
 | `addDecoratorEffect(metadata, effectFn)` | Register a function to replay when `Registry.evolve()` or `Registry.lazy()` upgrades a live instance |
 | `addTeardown(instance, cleanupFn)` | Register a cleanup function that runs before decorator effects are replayed (unsubscribe, remove listeners, etc.) |
 
+Decorator options and Registry callbacks have exported types too (`StateOptions`, `PropertyOptions`, `AttributeOptions`, `ListenOptions`, `RegisterOptions`, `ClassListMap`, `ErrorCallback`, `LifecycleCallback`, `Middleware`, `ComponentStats`, ...), so wrappers around Pandora can stay fully typed.
+
 Additionally, the `Util` namespace export gives access to metadata symbols if you need to read or extend decorator metadata directly:
 
 ```typescript
@@ -1204,12 +1272,12 @@ reactive(instance, propertyKey, options?);
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `initialValue` | `unknown` | `undefined` | Initial value for the field |
+| `initialValue` | `unknown` | `undefined` | Seeds the field when it has no value yet. Omit it to keep the field's current value (its class field initializer, say). |
 | `render` | `boolean` | `true` | Whether changes call `_queueRender()` automatically |
-| `onChange` | `(newValue, oldValue) => void` | -- | Callback fired on every change, before render is queued |
+| `onChange` | `(newValue, oldValue) => void` | -- | Callback fired on every change, before render is queued -- immediately, even inside `batch()` |
 | `equals` | `(a, b) => boolean` | `===` | Custom equality check to skip no-op assignments |
 
-The `render: false` option is the escape hatch for custom decorators that want their own render strategy -- debouncing, throttling, conditional rendering.
+The `render: false` option is the escape hatch for custom decorators that want their own render strategy -- debouncing, throttling, conditional rendering. Like decorated fields, `reactive()` fields defer `@Watch` and `didChange` until a surrounding `batch()` closes.
 
 ### addDecoratorEffect / addTeardown
 
@@ -1635,6 +1703,33 @@ Registry.register('counter-element', CounterElement);
 
 Plain class fields are not reactive. Without `@State` or `@Attribute`, changes don't trigger renders on their own -- you have to call `forceRender()` after every mutation. Lifecycle hooks (`willMount`, `didMount`, `willUnmount`, `didUnmount`, `didReconnect`) work the same way in both paths.
 
+To get auto-rendering without decorators, make the field reactive from the constructor with [`reactive()`](#reactiveinstance-propertykey-options). It keeps the field's initial value, and `@State`-style rendering, `didChange`, and `batch()` all work from there:
+
+```javascript
+import { Component, Registry, reactive, html } from '@aegis-framework/pandora';
+
+class CounterElement extends Component {
+  count = 0;
+
+  constructor() {
+    super();
+    reactive(this, 'count');
+  }
+
+  didMount() {
+    this.on('click', () => {
+      this.count++; // re-renders on its own
+    });
+  }
+
+  render() {
+    return html`<button>Count: ${this.count}</button>`;
+  }
+}
+
+Registry.register('counter-element', CounterElement);
+```
+
 ## Test Utilities
 
 Pandora ships a `testing` namespace with helpers for unit and component tests. Import it straight from the main package:
@@ -1648,7 +1743,7 @@ import { testing } from '@aegis-framework/pandora';
 | `testing.flush()` | `() => Promise<void>` | Resolve all pending microtask renders. Call after state changes before asserting DOM state. |
 | `testing.whenReady(element, timeout?)` | `(Element, number?) => Promise<void>` | Wait until `element.isReady` is true. Resolves immediately if already ready. Rejects after `timeout` ms (default 5000). |
 | `testing.resetRegistry()` | `() => void` | Clear all global state, subscriptions, and middleware. Call in `beforeEach` / `afterEach` to isolate tests. |
-| `testing.mount(tagName, container?, innerHTML?)` | `(string, Element?, string?) => Promise<Component>` | Create the element, append it to `container` (default `document.body`), wait until ready, and return it. |
+| `testing.mount<T>(tagName, container?, innerHTML?)` | `(string, Element?, string?) => Promise<T>` | Create the element, append it to `container` (default `document.body`), wait until ready, and return it typed as `T` (defaults to `Component`). |
 
 ```typescript
 import { testing } from '@aegis-framework/pandora';
@@ -1659,7 +1754,7 @@ beforeEach(() => {
 });
 
 it('increments on click', async () => {
-  const el = await testing.mount('my-counter') as MyCounter;
+  const el = await testing.mount<MyCounter>('my-counter');
 
   el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
   await testing.flush();
@@ -1705,7 +1800,9 @@ Pandora ships a pre-bundled browser file you can drop in without a bundler:
 <counter-element></counter-element>
 ```
 
-Decorators aren't available in no-build browser usage. Use `Registry.register()` and `forceRender()` as shown above.
+Decorators aren't available in no-build browser usage. Use `Registry.register()` with `forceRender()` as shown above, or [`reactive()`](#non-decorator-usage) for auto-rendering fields.
+
+The bundle is self-contained (lit-html included) and defines a single global, `window.Pandora`. From a module, `import '@aegis-framework/pandora/browser'` sets up the same global.
 
 ## Migration Guide
 
@@ -1726,7 +1823,7 @@ Migrating from pre-0.6 Pandora to the new decorator-first API:
 | `this.dom` | `this` (Component is itself an `HTMLElement`) |
 | `this.static.tag` | Removed -- use `(this.constructor as typeof Component).tag` |
 | `this.width` / `this.height` | Use `getComputedStyle(this)` directly |
-| `this.ready(callback)` | Use `didMount()` |
+| `this.ready(callback)` | Unchanged -- or override `didMount()` for setup inside the class |
 | `Component<Props, State>` generics | Typed class fields with decorators |
 | Untyped `Registry.setState` / `Registry.getState` for shared values | `createState<T>(key, default)` for type-safe global state |
 

@@ -105,3 +105,13 @@ export type {
   ReactiveOptions,
   DecoratorInstance, DecoratorEffect,
 } from './Types';
+
+export type {
+  RegisterOptions, StateOptions, PropertyOptions, AttributeOptions,
+  ListenOptions, ClassListMap,
+} from './Decorators';
+
+export type {
+  StateSubscriber, LifecycleCallback, ErrorCallback,
+  MiddlewareType, RenderType, Middleware, ComponentLoader, ComponentStats,
+} from './Registry';

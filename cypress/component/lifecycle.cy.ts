@@ -158,6 +158,60 @@ describe('Component lifecycle', () => {
     });
   });
 
+  it('keeps rendering state changes after a synchronous DOM move', () => {
+    const tag = uniqueTag('lifecycle');
+
+    @Register(tag)
+    class TestComp extends Component {
+      @State() count = 0;
+
+      render() {
+        return html`<span class="count">${this.count}</span>`;
+      }
+    }
+
+    cy.mount(tag);
+
+    // Re-appending a connected node is a move: the browser runs
+    // disconnectedCallback and connectedCallback back to back in the same
+    // task — exactly what lit-html's `repeat` does when it reorders a list.
+    cy.get(tag).then(($el) => {
+      const el = $el[0];
+      el.parentElement!.appendChild(el);
+    });
+    // Let both async lifecycle hooks settle completely before writing state.
+    cy.wait(50);
+    cy.get(tag).should(($el) => {
+      expect(($el[0] as any).isReady).to.be.true;
+      expect(($el[0] as any).isConnected).to.be.true;
+    });
+
+    cy.get(tag).then(($el) => {
+      ($el[0] as any).count = 5;
+    });
+    cy.get(`${tag} .count`).should('have.text', '5');
+  });
+
+  it('reports isConnected and isReady as false as soon as the element is removed', () => {
+    const tag = uniqueTag('lifecycle');
+
+    @Register(tag)
+    class TestComp extends Component {
+      render() {
+        return html`<span>ok</span>`;
+      }
+    }
+
+    cy.mount(tag);
+    cy.get(tag).then(($el) => {
+      const el = $el[0] as Component;
+      el.remove();
+      // Matches the native `Node.isConnected` the getter shadows.
+      expect(el.isConnected).to.be.false;
+      expect(el.isReady).to.be.false;
+    });
+  });
+
   it('didUnmount runs after the element disconnects', () => {
     const tag = uniqueTag('lifecycle');
     let didUnmountFired = false;

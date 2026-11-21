@@ -46,4 +46,6 @@ export type { TemplateResult, SVGTemplateResult, RenderOptions } from 'lit-html'
 export type { DirectiveClass, DirectiveResult, DirectiveParameters, PartInfo, ChildPartInfo, AttributePartInfo, ElementPartInfo, Part, ChildPart, AttributePart, BooleanAttributePart, ElementPart, EventPart, PropertyPart, } from 'lit-html/directive.js';
 export { Util, Types };
 export type { Style as StyleObject, CSSValue, CSSProperties, CSSObject, TemplateValue, TemplateFunction, ReactiveOptions, DecoratorInstance, DecoratorEffect, } from './Types';
+export type { RegisterOptions, StateOptions, PropertyOptions, AttributeOptions, ListenOptions, ClassListMap, } from './Decorators';
+export type { StateSubscriber, LifecycleCallback, ErrorCallback, MiddlewareType, RenderType, Middleware, ComponentLoader, ComponentStats, } from './Registry';
 //# sourceMappingURL=index.d.ts.map

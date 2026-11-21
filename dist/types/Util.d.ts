@@ -44,23 +44,30 @@ export declare const ATTR_HANDLERS: unique symbol;
 /** Metadata slot: per-field `@Subscribe` registrations that wire a store/observable into a property. @internal */
 export declare const SUBSCRIBE_HANDLERS: unique symbol;
 /**
- * Register a per-instance effect on a class's metadata.
+ * Register a per-instance effect to replay on hot swaps.
  *
- * Custom-decorator authors call this to attach work that should run once
- * for each component instance — typically during `connectedCallback`. The
- * Registry replays these effects when a class is evolved or lazily
- * registered, so your decorator keeps working across hot swaps.
+ * The Registry runs these effects on live instances when a class is swapped
+ * in with `Registry.evolve()` or a `Registry.lazy()` placeholder loads its
+ * real implementation, so a custom decorator keeps working across both.
+ * Effects do **not** run when an instance is first constructed: install the
+ * same behavior from `context.addInitializer` too, as shown below.
  *
  * @param meta - The decorator-context metadata object (`context.metadata`).
  * @param effect - A function that receives the component instance.
  *
  * @example
- * function LogMount(): ClassDecorator {
- *   return (target, context) => {
- *     addDecoratorEffect(context.metadata, (instance) => {
- *       console.log(`${instance.tagName} mounted`);
- *     });
+ * function Logged(_target: undefined, context: ClassFieldDecoratorContext) {
+ *   const propertyKey = String(context.name);
+ *   const install = (instance: DecoratorInstance) => {
+ *     reactive(instance, propertyKey, { onChange: (value) => console.log(propertyKey, value) });
  *   };
+ *
+ *   // Replayed by evolve() / lazy() on live instances...
+ *   addDecoratorEffect(context.metadata, install);
+ *   // ...and run for every newly constructed instance.
+ *   context.addInitializer(function () {
+ *     install(this as DecoratorInstance);
+ *   });
  * }
  */
 export declare function addDecoratorEffect(meta: Record<symbol, unknown>, effect: DecoratorEffect): void;
@@ -74,50 +81,68 @@ export declare function addDecoratorEffect(meta: Record<symbol, unknown>, effect
  *
  * Teardowns registered via this helper do NOT automatically run on
  * disconnect. If your decorator installs listeners or subscriptions that
- * must unwind on disconnect, register them in the decorator effect and
- * handle their removal explicitly in that effect's returned cleanup, or
- * through the component's own disconnect path.
+ * must unwind on disconnect, remove them from the component's own
+ * `willUnmount()` / `didUnmount()` path.
  *
  * @param instance - The component instance to attach the teardown to.
  * @param teardown - A function that releases any resources held by the decorator when the class is evolved or replaced.
  *
  * @example
- * function ResizeAware(): ClassDecorator {
- *   return (target, context) => {
- *     addDecoratorEffect(context.metadata, (instance) => {
- *       const observer = new ResizeObserver(() => {});
- *       observer.observe(instance);
- *       // Runs when the class is evolved or lazily replaced, so the
- *       // incoming implementation can install its own observer cleanly.
- *       addTeardown(instance, () => observer.disconnect());
- *     });
- *   };
+ * function applyResizeAware(instance: DecoratorInstance) {
+ *   const observer = new ResizeObserver(() => {});
+ *   observer.observe(instance);
+ *   // Runs when the class is evolved or lazily replaced, so the incoming
+ *   // implementation can install its own observer cleanly.
+ *   addTeardown(instance, () => observer.disconnect());
  * }
  */
 export declare function addTeardown(instance: DecoratorInstance, teardown: () => void): void;
+/**
+ * One reactive write recorded while a `batch()` is open.
+ *
+ * @internal
+ */
+export interface BatchedChange {
+    property: string;
+    oldValue: unknown;
+    newValue: unknown;
+    shouldRender: boolean;
+    source: string;
+}
+/**
+ * Records a reactive write made inside `batch()` so its `@Watch` callbacks
+ * and `didChange` run once when the batch closes. Repeated writes to the
+ * same field collapse into a single first-to-last change. Returns `false`
+ * (recording nothing) when the instance isn't batching, so the caller
+ * notifies right away instead.
+ *
+ * @internal
+ */
+export declare function recordBatchedChange(instance: object, change: BatchedChange): boolean;
 /**
  * Make a plain field on a component instance reactive at runtime.
  *
  * This is the imperative escape hatch for `@State`: use it when you cannot
  * reach for decorators (for example, in environments without decorator
  * support, or when wiring up a field from a constructor or custom
- * decorator). The field keeps its current value, but writes now trigger
- * `@Watch` handlers, `didChange`, and an auto-rerender unless you opt out.
+ * decorator). The field keeps its current value (unless you pass
+ * `initialValue`), but writes now trigger `@Watch` handlers, `didChange`,
+ * and an auto-rerender unless you opt out. Writes inside `batch()` defer
+ * `@Watch` and `didChange` until the batch closes, like decorated fields.
  *
  * @param instance - The component instance that owns the field.
  * @param propertyKey - The field name to make reactive.
  * @param options - Optional initial value, change callback, equality check, or `render: false` to skip auto-rerender.
  *
  * @example
- * // A custom field decorator that installs reactivity at runtime, so the
- * // author doesn't have to compose it with @State at every call site.
- * function Counter(initialValue: number = 0): (target: undefined, context: ClassFieldDecoratorContext) => void {
- *   return (_target, context) => {
- *     const propertyKey = String(context.name);
- *     addDecoratorEffect(context.metadata, (instance) => {
- *       reactive(instance, propertyKey, { initialValue });
- *     });
- *   };
+ * // Without decorators: make a plain field reactive from the constructor.
+ * class MyCounter extends Component {
+ *   count = 0;
+ *
+ *   constructor() {
+ *     super();
+ *     reactive(this, 'count'); // keeps the initial 0, re-renders on change
+ *   }
  * }
  */
 export declare function reactive(instance: DecoratorInstance, propertyKey: string, options?: ReactiveOptions): void;

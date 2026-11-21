@@ -3,7 +3,7 @@ import Registry from './Registry';
 import {
   PROP_ATTRIBUTES, WATCH_HANDLERS, LISTEN_HANDLERS, STYLE_METADATA, REACTIVE_FIELDS,
   ATTR_HANDLERS, SUBSCRIBE_HANDLERS,
-  addDecoratorEffect, addTeardown, parseAttributeValue,
+  addDecoratorEffect, addTeardown, parseAttributeValue, recordBatchedChange,
 } from './Util';
 
 import type { AttrHandler, SubscribeHandler } from './Types';
@@ -29,7 +29,8 @@ type DecoratorInstance = Component & Record<string | symbol, unknown>;
 // @Register
 // ==========================================
 
-interface RegisterOptions {
+export interface RegisterOptions {
+  /** Skip `customElements.define()`; call `Registry.define()` when ready. */
   defer?: boolean;
 }
 
@@ -141,10 +142,11 @@ interface WatchEntry {
  * Runs the decorated method whenever the given reactive property changes,
  * receiving the new and previous values.
  *
- * The watched property must be declared with `@State`, `@Attribute`, or
- * `@Property` — otherwise you'll see a one-time dev warning explaining that
- * the watcher will never fire. Watchers run synchronously on assignment,
- * before the next render is queued.
+ * The watched property must be reactive — declared with `@State`,
+ * `@Attribute`, `@Property`, or `@Subscribe`, or made reactive with
+ * `reactive()` in the constructor — otherwise you'll see a one-time dev
+ * warning explaining that the watcher will never fire. Watchers run
+ * synchronously on assignment, before the next render is queued.
  *
  * @param property - The name of the reactive field to observe.
  *
@@ -179,24 +181,33 @@ export function Watch(property: string) {
     (meta[WATCH_HANDLERS] as WatchEntry[]).push({ property, methodName });
 
     // Field decorators haven't run yet when the method decorator fires, so we
-    // defer the "is this property actually reactive?" check to `addInitializer`
-    // — by the time the first instance constructs, every field has registered.
-    let warned = false;
+    // check "is this property actually reactive?" against the first instance.
+    // The check waits a microtask so construction can finish: by then every
+    // decorated field has registered, and a field made reactive imperatively
+    // (`reactive(this, 'x')` in a constructor) or by a subclass decorator has
+    // installed its accessor on the instance.
+    let checked = false;
     context.addInitializer(function (this: unknown) {
-      if (warned) {
+      if (checked) {
         return;
       }
 
-      warned = true;
+      checked = true;
 
-      const reactiveFields = meta[REACTIVE_FIELDS] as Set<string> | undefined;
+      const instance = this as object;
 
-      if (!reactiveFields || !reactiveFields.has(property)) {
-        const ctorName = (this as { constructor?: { name?: string } })?.constructor?.name ?? '<anonymous>';
+      queueMicrotask(() => {
+        const reactiveFields = meta[REACTIVE_FIELDS] as Set<string> | undefined;
+
+        if (reactiveFields?.has(property) || Object.getOwnPropertyDescriptor(instance, property)?.set) {
+          return;
+        }
+
+        const constructorName = instance.constructor?.name || '<anonymous>';
         console.warn(
-          `[Pandora] @Watch('${property}') on ${ctorName}.${methodName}(): '${property}' has no @State, @Attribute, or @Property decorator. Add one of those decorators to '${property}', or call reactive(this, '${property}') in the constructor — otherwise the watcher will never fire.`
+          `[Pandora] @Watch('${property}') on ${constructorName}.${methodName}(): '${property}' is not reactive. Add @State, @Attribute, @Property, or @Subscribe to '${property}', or call reactive(this, '${property}') in the constructor — otherwise the watcher will never fire.`
         );
-      }
+      });
     });
   };
 }
@@ -271,7 +282,8 @@ function warnIfReserved(decoratorName: string, propertyKey: string): void {
 // @State
 // ==========================================
 
-interface StateOptions {
+export interface StateOptions {
+  /** Set to `false` to keep the field reactive without re-rendering. */
   render?: boolean;
 }
 
@@ -380,15 +392,7 @@ function applyStateEffect(
       // Inside `batch()` we defer `@Watch` and `didChange` until the batch
       // closes. If the same field changes more than once we collapse entries
       // to a single first-to-last span, keeping the original oldValue.
-      if ((instance as any)._batching) {
-        const changes = (instance as any)._batchedChanges as Array<{ property: string; oldValue: unknown; newValue: unknown; shouldRender: boolean; source: string }>;
-        const existing = changes.find((c: any) => c.property === propertyKey);
-        if (existing) {
-          existing.newValue = newVal;
-          if (shouldRender) existing.shouldRender = true;
-        } else {
-          changes.push({ property: propertyKey, oldValue: oldVal, newValue: newVal, shouldRender, source });
-        }
+      if (recordBatchedChange(instance, { property: propertyKey, oldValue: oldVal, newValue: newVal, shouldRender, source })) {
         return;
       }
 
@@ -419,8 +423,13 @@ function applyStateEffect(
 // @Property (reactive, never renders)
 // ==========================================
 
-interface PropertyOptions {
-  attribute?: string | false;
+export interface PropertyOptions {
+  /**
+   * Mirror primitive values to an attribute: `true` uses the field name,
+   * a string names the attribute, and `false` (the default) skips it.
+   */
+  attribute?: string | boolean;
+  /** Custom equality check; assignments it reports as equal are skipped. */
   equals?: (a: unknown, b: unknown) => boolean;
 }
 
@@ -431,9 +440,9 @@ interface PropertyOptions {
  * Properties are reactive (they fire `@Watch` handlers and run through
  * `didChange`) but do not trigger re-renders on their own, so a parent can
  * hand a child rich data without causing render thrash. Pass
- * `{ attribute: 'some-name' }` to mirror the value to an attribute for
- * primitives, or provide a custom `equals` comparator to skip updates when
- * a deep-equal object is assigned.
+ * `{ attribute: true }` (or `{ attribute: 'some-name' }`) to mirror the
+ * value to an attribute for primitives, or provide a custom `equals`
+ * comparator to skip updates when a deep-equal object is assigned.
  *
  * @param options - `{ attribute, equals }` to control attribute sync and
  *   change detection.
@@ -460,7 +469,7 @@ export function Property(options?: PropertyOptions) {
     warnIfReserved('Property', propertyKey);
     const valueKey = Symbol(`__pandora_property_${propertyKey}`);
     const customEquals = options?.equals ?? ((a: unknown, b: unknown) => a === b);
-    const attrName = options?.attribute ?? false;
+    const attrName = options?.attribute === true ? propertyKey : (options?.attribute ?? false);
 
     let classDefault: unknown;
     let defaultCaptured = false;
@@ -555,7 +564,8 @@ export function Property(options?: PropertyOptions) {
 // @Attribute
 // ==========================================
 
-interface AttributeOptions {
+export interface AttributeOptions {
+  /** Set to `false` to keep the field reactive without re-rendering. */
   render?: boolean;
 }
 
@@ -770,20 +780,7 @@ function applyPropEffect(
       if (!equals(oldVal, newVal)) {
         // Same batching dance as `applyStateEffect`: coalesce repeated writes
         // to a single first-to-last record while a batch is open.
-        if ((instance as any)._batching) {
-          const changes = (instance as any)._batchedChanges as Array<{ property: string; oldValue: unknown; newValue: unknown; shouldRender: boolean; source: string }>;
-          const existing = changes.find((c: any) => c.property === propertyKey);
-
-          if (existing) {
-            existing.newValue = newVal;
-
-            if (shouldRender) {
-              existing.shouldRender = true;
-            }
-          } else {
-            changes.push({ property: propertyKey, oldValue: oldVal, newValue: newVal, shouldRender, source: 'prop' });
-          }
-        } else {
+        if (!recordBatchedChange(instance, { property: propertyKey, oldValue: oldVal, newValue: newVal, shouldRender, source: 'prop' })) {
           const watchers = getWatchersForProperty(instance, propertyKey);
 
           for (const watcher of watchers) {
@@ -1072,8 +1069,8 @@ function applyQueryAllEffect(instance: Component, propertyKey: string, selector:
  * class MyCard extends ShadowComponent {
  *   @Slot('header') headerSlot!: HTMLSlotElement | null;
  *
- *   connectedCallback() {
- *     super.connectedCallback();
+ *   async didMount() {
+ *     // The slot exists once the first render has run.
  *     console.log('header children:', this.headerSlot?.assignedElements());
  *   }
  *
@@ -1125,11 +1122,16 @@ function applySlotEffect(instance: Component, propertyKey: string, slotSelector:
 // @Listen
 // ==========================================
 
-interface ListenOptions {
-  target?: 'self' | 'window' | 'document' | string;
+export interface ListenOptions {
+  /** Where to attach: the host (`'self'`, the default), `'window'`, `'document'`, or a CSS selector inside the component. */
+  target?: 'self' | 'window' | 'document' | (string & {});
+  /** Only fire when the event comes from a descendant matching this selector. */
   delegate?: string;
+  /** Listen during the capture phase. */
   capture?: boolean;
+  /** Mark the listener as passive. */
   passive?: boolean;
+  /** Remove the listener after it first fires (after the first match, with `delegate`). */
   once?: boolean;
 }
 
@@ -1293,7 +1295,7 @@ function applyComputedEffect(
 // @ClassList
 // ==========================================
 
-type ClassListMap = Record<string, string | ((instance: any) => boolean)>;
+export type ClassListMap = Record<string, string | ((instance: any) => boolean)>;
 
 /**
  * Declaratively toggles classes on the host element based on reactive state.

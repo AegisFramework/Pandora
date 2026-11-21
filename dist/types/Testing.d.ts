@@ -70,8 +70,8 @@ export declare function resetRegistry(): void;
  * @returns The mounted component once it has finished its first render.
  *
  * @example
- * const el = await mount('my-greeting', document.body, '<span slot="name">Ada</span>');
+ * const el = await mount<MyGreeting>('my-greeting', document.body, '<span slot="name">Ada</span>');
  * expect(el.textContent).toContain('Ada');
  */
-export declare function mount(tagName: string, container?: Element, innerHTML?: string): Promise<Component>;
+export declare function mount<T extends Component = Component>(tagName: string, container?: Element, innerHTML?: string): Promise<T>;
 //# sourceMappingURL=Testing.d.ts.map

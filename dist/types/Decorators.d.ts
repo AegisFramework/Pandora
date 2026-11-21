@@ -4,7 +4,8 @@ type ComponentConstructor = typeof Component & {
     tag: string;
     _registered?: boolean;
 };
-interface RegisterOptions {
+export interface RegisterOptions {
+    /** Skip `customElements.define()`; call `Registry.define()` when ready. */
     defer?: boolean;
 }
 /**
@@ -59,10 +60,11 @@ export declare function Style(css: Style | string): <T extends ComponentConstruc
  * Runs the decorated method whenever the given reactive property changes,
  * receiving the new and previous values.
  *
- * The watched property must be declared with `@State`, `@Attribute`, or
- * `@Property` — otherwise you'll see a one-time dev warning explaining that
- * the watcher will never fire. Watchers run synchronously on assignment,
- * before the next render is queued.
+ * The watched property must be reactive — declared with `@State`,
+ * `@Attribute`, `@Property`, or `@Subscribe`, or made reactive with
+ * `reactive()` in the constructor — otherwise you'll see a one-time dev
+ * warning explaining that the watcher will never fire. Watchers run
+ * synchronously on assignment, before the next render is queued.
  *
  * @param property - The name of the reactive field to observe.
  *
@@ -82,7 +84,8 @@ export declare function Style(css: Style | string): <T extends ComponentConstruc
  * }
  */
 export declare function Watch(property: string): <T extends (...args: any[]) => any>(_target: T, context: ClassMethodDecoratorContext) => void;
-interface StateOptions {
+export interface StateOptions {
+    /** Set to `false` to keep the field reactive without re-rendering. */
     render?: boolean;
 }
 /**
@@ -108,8 +111,13 @@ interface StateOptions {
  * }
  */
 export declare function State(options?: StateOptions): (_target: undefined, context: ClassFieldDecoratorContext) => void;
-interface PropertyOptions {
-    attribute?: string | false;
+export interface PropertyOptions {
+    /**
+     * Mirror primitive values to an attribute: `true` uses the field name,
+     * a string names the attribute, and `false` (the default) skips it.
+     */
+    attribute?: string | boolean;
+    /** Custom equality check; assignments it reports as equal are skipped. */
     equals?: (a: unknown, b: unknown) => boolean;
 }
 /**
@@ -119,9 +127,9 @@ interface PropertyOptions {
  * Properties are reactive (they fire `@Watch` handlers and run through
  * `didChange`) but do not trigger re-renders on their own, so a parent can
  * hand a child rich data without causing render thrash. Pass
- * `{ attribute: 'some-name' }` to mirror the value to an attribute for
- * primitives, or provide a custom `equals` comparator to skip updates when
- * a deep-equal object is assigned.
+ * `{ attribute: true }` (or `{ attribute: 'some-name' }`) to mirror the
+ * value to an attribute for primitives, or provide a custom `equals`
+ * comparator to skip updates when a deep-equal object is assigned.
  *
  * @param options - `{ attribute, equals }` to control attribute sync and
  *   change detection.
@@ -143,7 +151,8 @@ interface PropertyOptions {
  * // el.user = { id: 'u_42', name: 'Ada Lovelace' };
  */
 export declare function Property(options?: PropertyOptions): (_target: undefined, context: ClassFieldDecoratorContext) => void;
-interface AttributeOptions {
+export interface AttributeOptions {
+    /** Set to `false` to keep the field reactive without re-rendering. */
     render?: boolean;
 }
 /**
@@ -270,8 +279,8 @@ export declare function QueryAll(selector: string): (_target: undefined, context
  * class MyCard extends ShadowComponent {
  *   @Slot('header') headerSlot!: HTMLSlotElement | null;
  *
- *   connectedCallback() {
- *     super.connectedCallback();
+ *   async didMount() {
+ *     // The slot exists once the first render has run.
  *     console.log('header children:', this.headerSlot?.assignedElements());
  *   }
  *
@@ -286,11 +295,16 @@ export declare function QueryAll(selector: string): (_target: undefined, context
  * }
  */
 export declare function Slot(name?: string): (_target: undefined, context: ClassFieldDecoratorContext) => void;
-interface ListenOptions {
-    target?: 'self' | 'window' | 'document' | string;
+export interface ListenOptions {
+    /** Where to attach: the host (`'self'`, the default), `'window'`, `'document'`, or a CSS selector inside the component. */
+    target?: 'self' | 'window' | 'document' | (string & {});
+    /** Only fire when the event comes from a descendant matching this selector. */
     delegate?: string;
+    /** Listen during the capture phase. */
     capture?: boolean;
+    /** Mark the listener as passive. */
     passive?: boolean;
+    /** Remove the listener after it first fires (after the first match, with `delegate`). */
     once?: boolean;
 }
 /**
@@ -349,7 +363,7 @@ export declare function Listen(event: string, options?: ListenOptions): <T exten
  * }
  */
 export declare function Computed(...dependencies: string[]): <T>(_target: T, context: ClassGetterDecoratorContext) => T;
-type ClassListMap = Record<string, string | ((instance: any) => boolean)>;
+export type ClassListMap = Record<string, string | ((instance: any) => boolean)>;
 /**
  * Declaratively toggles classes on the host element based on reactive state.
  * Map a class name to a reactive field name (truthy → class on, falsy →

@@ -76,7 +76,7 @@ describe('createState() typed store', () => {
     expect(theme.has()).to.be.true;
 
     const values: string[] = [];
-    const unsub = theme.subscribe((newVal) => { values.push(newVal); });
+    const unsub = theme.subscribe((newVal) => { values.push(newVal ?? ''); });
     theme.set('light');
     expect(values).to.deep.equal(['light']);
 

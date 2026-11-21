@@ -489,8 +489,9 @@ class Component extends HTMLElement {
   /**
    * Whether the component is currently attached to the DOM.
    *
-   * Flips to `true` inside `connectedCallback()` and back to `false` during
-   * `disconnectedCallback()`. Useful if you're running async work that
+   * Flips to `true` at the start of `connectedCallback()` and back to
+   * `false` at the start of `disconnectedCallback()`, matching the native
+   * `Node.isConnected` it shadows. Useful if you're running async work that
    * should stop once the element is removed.
    *
    * @returns `true` while the element is in the document.
@@ -513,9 +514,11 @@ class Component extends HTMLElement {
    * Prefer `ready()` when you want to run code once the component is ready;
    * this getter is handy when you need a synchronous check — for example
    * inside a parent component that wants to talk to a freshly inserted
-   * child.
+   * child. It drops back to `false` as soon as the element is removed, and
+   * turns `true` again once a reconnect finishes.
    *
-   * @returns `true` after `didMount()` and the initial render have run.
+   * @returns `true` after `didMount()` (or `didReconnect()`) and the render
+   * before it have run.
    *
    * @example
    * if (avatar.isReady) {
@@ -1229,7 +1232,7 @@ class Component extends HTMLElement {
    *   this.data = await fetch('/api/profile').then(r => r.json());
    * }
    */
-  public async willMount(): Promise<void> {}
+  public willMount(): void | Promise<void> {}
 
   /**
    * Runs after the component's first mount completes.
@@ -1245,7 +1248,7 @@ class Component extends HTMLElement {
    *   this.query('input')?.focus();
    * }
    */
-  public async didMount(): Promise<void> {}
+  public didMount(): void | Promise<void> {}
 
   /**
    * Runs after every render cycle.
@@ -1262,7 +1265,7 @@ class Component extends HTMLElement {
    *   this._chart = createChart(this.query('canvas'));
    * }
    */
-  public async didRender(): Promise<void> {}
+  public didRender(): void | Promise<void> {}
 
   /**
    * Runs when the component is re-attached to the DOM after being
@@ -1277,7 +1280,7 @@ class Component extends HTMLElement {
    *   this._timer = setInterval(() => this.tick(), 1000);
    * }
    */
-  public async didReconnect(): Promise<void> {}
+  public didReconnect(): void | Promise<void> {}
 
   /**
    * Runs just before the component is removed from the DOM.
@@ -1291,7 +1294,7 @@ class Component extends HTMLElement {
    *   this._abort.abort();
    * }
    */
-  public async willUnmount(): Promise<void> {}
+  public willUnmount(): void | Promise<void> {}
 
   /**
    * Runs after the component has been removed from the DOM.
@@ -1304,7 +1307,7 @@ class Component extends HTMLElement {
    *   analytics.track('card-removed', { id: this.id });
    * }
    */
-  public async didUnmount(): Promise<void> {}
+  public didUnmount(): void | Promise<void> {}
 
   /**
    * Runs every time one of the component's reactive fields changes.
@@ -1453,11 +1456,11 @@ class Component extends HTMLElement {
   /**
    * The standard custom-elements hook Pandora uses to drive unmounting.
    *
-   * Pandora tears down `@Subscribe` subscriptions and `@Listen` handlers,
-   * then calls `willUnmount()` and `didUnmount()` before flipping the
-   * component's ready and connected flags back to `false`. Override the
-   * lifecycle methods in preference to this hook; if you do override,
-   * remember to call `super.disconnectedCallback()`.
+   * Pandora flips the component's connected and ready flags to `false`
+   * right away, tears down `@Subscribe` subscriptions and `@Listen` handlers,
+   * then calls `willUnmount()` and `didUnmount()`. Override the lifecycle
+   * methods in preference to this hook; if you do override, remember to call
+   * `super.disconnectedCallback()`.
    *
    * @example
    * async disconnectedCallback() {
@@ -1468,6 +1471,14 @@ class Component extends HTMLElement {
   async disconnectedCallback(): Promise<void> {
     const ctor = this.constructor as typeof Component;
     const tag = ctor.tag;
+
+    // Flip the flags synchronously, before any await. Moving an element in
+    // the DOM (re-appending it, or lit-html's `repeat` reordering a list)
+    // runs `connectedCallback` right after this hook returns its promise, so
+    // flipping them after the awaits below would clobber the reconnect and
+    // leave the component unable to queue renders.
+    this._connected = false;
+    this._isReady = false;
 
     try {
       // Fire the lifecycle event before tearing anything down so listeners
@@ -1494,9 +1505,6 @@ class Component extends HTMLElement {
 
       await this.willUnmount();
       await this.didUnmount();
-
-      this._connected = false;
-      this._isReady = false;
 
       Component._onUnmount?.(this, tag);
     } catch (error) {

@@ -8,6 +8,99 @@ import { Component, Register, Watch, html, reactive } from '../../src/index';
 import { uniqueTag } from '../support/component';
 
 describe('reactive() primitive', () => {
+  it('keeps the field initializer value when called from the constructor', () => {
+    const tag = uniqueTag('reactive');
+
+    @Register(tag)
+    class TestComp extends Component {
+      count = 3;
+
+      constructor() {
+        super();
+        reactive(this as any, 'count');
+      }
+
+      render() {
+        return html`<span class="count">${this.count}</span>`;
+      }
+    }
+
+    cy.mount(tag);
+    cy.get(`${tag} .count`).should('have.text', '3');
+
+    cy.get(tag).then(($el) => {
+      ($el[0] as any).count = 4;
+    });
+    cy.get(`${tag} .count`).should('have.text', '4');
+  });
+
+  it('defers @Watch and didChange until a batch() closes, like decorated fields', () => {
+    const tag = uniqueTag('reactive');
+    const log: string[] = [];
+
+    @Register(tag)
+    class TestComp extends Component {
+      value = 'a';
+
+      constructor() {
+        super();
+        reactive(this as any, 'value');
+      }
+
+      @Watch('value')
+      onValueChange(newValue: unknown, oldValue: unknown) {
+        log.push(`watch:${oldValue}->${newValue}`);
+      }
+
+      render() {
+        return html`<span>${this.value}</span>`;
+      }
+    }
+
+    cy.mount(tag);
+    cy.get(tag).then(($el) => {
+      const comp = $el[0] as any;
+      comp.batch(() => {
+        comp.value = 'b';
+        log.push('inside');
+        comp.value = 'c';
+      });
+      expect(log).to.deep.equal(['inside', 'watch:a->c']);
+    });
+  });
+
+  it('does not warn from @Watch when the watched field is made reactive in the constructor', () => {
+    const tag = uniqueTag('reactive');
+    const warnings: string[] = [];
+    const originalWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warnings.push(args.map(String).join(' '));
+    };
+
+    @Register(tag)
+    class TestComp extends Component {
+      value = 'a';
+
+      constructor() {
+        super();
+        reactive(this as any, 'value');
+      }
+
+      @Watch('value')
+      onValueChange() {}
+
+      render() {
+        return html`<span>${this.value}</span>`;
+      }
+    }
+
+    cy.mount(tag);
+    cy.wait(10).then(() => {
+      console.warn = originalWarn;
+      expect(warnings.filter(warning => warning.includes('@Watch'))).to.deep.equal([]);
+    });
+  });
+
   it('schedules a render when a tracked field changes', () => {
     const tag = uniqueTag('reactive');
 

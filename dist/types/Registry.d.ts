@@ -3,16 +3,24 @@ type ComponentClass = typeof Component & {
     tag: string;
     _registered?: boolean;
 };
-type StateSubscriber<T = unknown> = (newValue: T, oldValue: T | undefined) => void;
-type LifecycleCallback = (component: Component, tag: string) => void;
-type ErrorCallback = (error: Error, component: Component, tag: string, lifecycle: string) => void;
-type MiddlewareType = 'render';
-type RenderType = 'string' | 'lit';
-type Middleware = (component: Component, value: unknown, renderType?: RenderType) => unknown;
-type ComponentLoader = () => Promise<ComponentClass | {
+/** Receives `(newValue, oldValue)` whenever a subscribed state key changes. */
+export type StateSubscriber<T = unknown> = (newValue: T, oldValue: T | undefined) => void;
+/** Receives every component instance (and its tag) passed to `onMount()` / `onUnmount()`. */
+export type LifecycleCallback = (component: Component, tag: string) => void;
+/** Receives lifecycle errors routed through `onError()`. */
+export type ErrorCallback = (error: Error, component: Component, tag: string, lifecycle: string) => void;
+/** The middleware pipelines `use()` accepts. */
+export type MiddlewareType = 'render';
+/** Whether a render value is a plain string template or a lit-html result. */
+export type RenderType = 'string' | 'lit';
+/** Transforms a component's render output; return the (possibly new) value. */
+export type Middleware = (component: Component, value: unknown, renderType?: RenderType) => unknown;
+/** Resolves a lazy component's class, directly or as a module's `default` export. */
+export type ComponentLoader = () => Promise<ComponentClass | {
     default: ComponentClass;
 }>;
-interface ComponentStats {
+/** What `stats()` reports for a tag. */
+export interface ComponentStats {
     tag: string;
     instanceCount: number;
     isRegistered: boolean;
@@ -33,7 +41,7 @@ interface ComponentStats {
  * to construct.
  *
  * @example
- * import Registry, { Component, Register } from '@aegis-framework/pandora';
+ * import { Registry, Component, Register } from '@aegis-framework/pandora';
  *
  * @Register('theme-toggle')
  * class ThemeToggle extends Component {
@@ -201,13 +209,13 @@ declare class Registry {
      * @returns A detached component instance ready to attach.
      *
      * @example
-     * const avatar = Registry.instantiate('user-avatar', {
+     * const avatar = Registry.instantiate<UserAvatar>('user-avatar', {
      *   userId: 'u_42',
      *   size: 48
      * });
      * document.body.appendChild(avatar);
      */
-    static instantiate(tag: string, props: Record<string, any>): Component;
+    static instantiate<T extends Component = Component>(tag: string, props?: Record<string, any>): T;
     /**
      * Checks whether any component is registered under the given tag.
      *
@@ -436,7 +444,8 @@ declare class Registry {
      * Registry.stats();
      * // [{ tag: 'my-button', ... }, { tag: 'theme-toggle', ... }]
      */
-    static stats(tag?: string): ComponentStats | ComponentStats[];
+    static stats(tag: string): ComponentStats;
+    static stats(): ComponentStats[];
     /**
      * Observes every component mount across your app.
      *

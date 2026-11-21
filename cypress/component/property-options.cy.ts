@@ -10,6 +10,25 @@ import { Component, Register, Property, Watch, html } from '../../src/index';
 import { uniqueTag } from '../support/component';
 
 describe('@Property({ attribute }) — reactive + mirrored, no auto-render', () => {
+  it('mirrors to an attribute named after the field with { attribute: true }', () => {
+    const tag = uniqueTag('propopt');
+
+    @Register(tag)
+    class C extends Component {
+      @Property({ attribute: true }) level = 1;
+      render() { return html`<span>${this.level}</span>`; }
+    }
+
+    cy.mount(tag);
+    cy.get(tag).should('have.attr', 'level', '1');
+    cy.get(tag).then(($el) => { ($el[0] as any).level = 2; });
+    cy.get(tag).should('have.attr', 'level', '2');
+    cy.get(tag).then(($el) => { $el[0].setAttribute('level', '3'); });
+    cy.get(tag).should(($el) => {
+      expect(($el[0] as any).level).to.equal(3);
+    });
+  });
+
   it('mirrors assignments to the chosen attribute without re-rendering, and reflects setAttribute back', () => {
     const tag = uniqueTag('propopt');
     const watched: unknown[] = [];

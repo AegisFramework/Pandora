@@ -41,11 +41,10 @@
 		"library"
 	],
 	"scripts": {
-		"build": "bun clean && bun lint && bun check && bun build:module && bun build:legacy && bun build:types",
-		"build:module": "bun build ./src/index.ts --target browser --format esm --outdir ./dist --sourcemap=linked --minify && mv ./dist/index.js ./dist/pandora.js && mv ./dist/index.js.map ./dist/pandora.js.map && sed -i 's/index.js.map/pandora.js.map/' ./dist/pandora.js",
-		"build:legacy": "bun build ./src/browser.ts --target browser --format esm --outdir ./dist --sourcemap=linked --minify && mv ./dist/browser.js ./dist/pandora.browser.js && mv ./dist/browser.js.map ./dist/pandora.browser.js.map && sed -i 's/browser.js.map/pandora.browser.js.map/' ./dist/pandora.browser.js",
-		"build:types": "tsc --emitDeclarationOnly --declarationDir ./dist/types",
-		"check": "tsc --noEmit",
+		"build": "bun clean && bun lint && bun check && bun build:module && bun build:types",
+		"build:module": "bun run scripts/build-bundles.ts",
+		"build:types": "tsc --emitDeclarationOnly --rootDir ./src --declarationDir ./dist/types",
+		"check": "tsc --noEmit && tsc -p cypress/tsconfig.json --noEmit",
 		"lint": "eslint ./src/**/*.ts",
 		"clean": "rm -rf dist",
 		"test": "cypress run --component",
@@ -53,19 +52,17 @@
 		"test:open": "cypress open"
 	},
 	"dependencies": {
-		"lit-html": "^3.0.0"
+		"lit-html": "^3.3.3"
 	},
 	"devDependencies": {
-		"@babel/eslint-parser": "^7.28.5",
-		"@eslint/js": "^9.39.1",
-		"@typescript-eslint/eslint-plugin": "^8.48.1",
-		"@typescript-eslint/parser": "^8.48.1",
-		"bun": "^1.3.3",
-		"cypress": "^15.12.0",
-		"eslint": "^9.39.1",
-		"typescript": "^5.9.3",
-		"typescript-eslint": "^8.48.1",
-		"vite": "^6"
+		"@eslint/js": "^10.0.1",
+		"bun": "^1.4.4",
+		"cypress": "^16.3.0",
+		"esbuild": "^0.28.0",
+		"eslint": "^10.15.0",
+		"typescript": "~6.0.3",
+		"typescript-eslint": "^8.72.2",
+		"vite": "^8.3.8"
 	},
 	"files": [
 		"dist/",
@@ -74,5 +71,5 @@
 		"package.json"
 	],
 	"browserslist": "> 0.5%, last 2 versions, not dead",
-	"packageManager": "bun@1.3.12"
+	"packageManager": "bun@1.4.4"
 }
