@@ -1,5 +1,0 @@
-# Commits that only reformat the code. Use with
-# `git config blame.ignoreRevsFile .git-blame-ignore-revs`, or let GitHub pick it up.
-
-# Format everything with @aegis-framework/eslint-config
-08b61794a29b6c0bcae1f12d06166c5465c0aebc
