@@ -12,8 +12,15 @@
  *    leading-zero loss).
  */
 import {
-  Component, ShadowComponent, Registry, Register,
-  State, Attribute, Listen, Style, html,
+  Attribute,
+  Component,
+  html,
+  Listen,
+  Register,
+  Registry,
+  ShadowComponent,
+  State,
+  Style,
 } from '../../src/index';
 import { uniqueTag } from '../support/component';
 
@@ -31,8 +38,10 @@ describe('regression: evolve()/lazy() apply new-class field defaults', () => {
         plainField = 'from-v2';
         render() { return html`<span class="v">${(this as any).plainField ?? 'MISSING'}</span>`; }
       }
+
       Registry.evolve(tag, V2 as any, true);
     });
+
     cy.get(`${tag} .v`).should('have.text', 'from-v2');
   });
 
@@ -45,32 +54,40 @@ describe('regression: evolve()/lazy() apply new-class field defaults', () => {
     Registry.register(tag, V1 as any);
 
     cy.mount(tag);
+
     cy.then(() => {
       console.warn = (...a: any[]) => { warnings.push(a.map(String).join(' ')); orig.apply(console, a); };
+
       class V2 extends Component {
         @State() n = 7;
         render() { return html`<span class="v">v2-${this.n}</span>`; }
       }
+
       Registry.evolve(tag, V2 as any, true);
     });
+
     cy.get(`${tag} .v`).should('have.text', 'v2-7');
+
     cy.then(() => {
       console.warn = orig;
-      expect(warnings.some(w => w.includes('Could not construct temp instance')), 'no temp-construct warning').to.be.false;
+      expect(warnings.some((w) => w.includes('Could not construct temp instance')), 'no temp-construct warning').to.be.false;
     });
   });
 
   it('lazy() applies the real component\'s @State default on first mount', () => {
     const tag = uniqueTag('rg-lazy');
+
     class Real extends Component {
       @State() label = 'real-default';
       render() { return html`<span class="v">${this.label}</span>`; }
     }
+
     Registry.lazy(tag, async () => Real as any);
 
     cy.then(() => {
       document.querySelector('[data-cy-root]')!.innerHTML = `<${tag}></${tag}>`;
     });
+
     cy.get(`${tag} .v`, { timeout: 10000 }).should('have.text', 'real-default');
   });
 });
@@ -95,8 +112,10 @@ describe('regression: evolve() re-binds @Listen handlers to the new implementati
         @Listen('click') onClick() { log.push('v2'); }
         render() { return html`<span class="v">v2</span>`; }
       }
+
       Registry.evolve(tag, V2 as any, true);
     });
+
     cy.get(`${tag} .v`).should('have.text', 'v2');
     cy.get(tag).click();
     cy.then(() => { expect(log, 'click after evolve runs the V2 handler').to.deep.equal(['v1', 'v2']); });
@@ -120,8 +139,10 @@ describe('regression: evolve() re-binds @Listen handlers to the new implementati
         @Listen('click') onClick() { log.push('v2'); }
         render() { return html`<span class="v">v2</span>`; }
       }
+
       Registry.evolve(tag, V2 as any, true);
     });
+
     cy.get(`${tag} .v`).should('have.text', 'v2');
     cy.get(tag).click();
     cy.then(() => { expect(log, 'a listener added by the evolved class fires').to.deep.equal(['v2']); });
@@ -131,6 +152,7 @@ describe('regression: evolve() re-binds @Listen handlers to the new implementati
 describe('regression: @Listen({ once: true }) is once-per-connection across re-renders', () => {
   it('a host listener fires only once even when the component re-renders between events', () => {
     const tag = uniqueTag('rg-once');
+
     @Register(tag)
     class C extends Component {
       @State() v = 0;
@@ -141,17 +163,18 @@ describe('regression: @Listen({ once: true }) is once-per-connection across re-r
     }
 
     cy.mount(tag);
-    cy.get(tag).click();                                    // fires once
-    cy.get(tag).then(($el) => { ($el[0] as any).v = 1; });  // re-render between events
+    cy.get(tag).click(); // fires once
+    cy.get(tag).then(($el) => { ($el[0] as any).v = 1; }); // re-render between events
     cy.wait(50);
     cy.get(`${tag} .v`).should('have.text', '1');
-    cy.get(tag).click();                                    // must NOT fire again
+    cy.get(tag).click(); // must NOT fire again
     cy.wait(20);
     cy.get(tag).then(($el) => { expect(($el[0] as any).count).to.equal(1); });
   });
 
   it('a window-target once listener survives a re-render and still fires only once', () => {
     const tag = uniqueTag('rg-once');
+
     @Register(tag)
     class C extends Component {
       @State() v = 0;
@@ -162,16 +185,17 @@ describe('regression: @Listen({ once: true }) is once-per-connection across re-r
     }
 
     cy.mount(tag);
-    cy.then(() => { window.dispatchEvent(new CustomEvent('pandora-rg-evt')); });   // fires once
-    cy.get(tag).then(($el) => { ($el[0] as any).v = 1; });                         // re-render
+    cy.then(() => { window.dispatchEvent(new CustomEvent('pandora-rg-evt')); }); // fires once
+    cy.get(tag).then(($el) => { ($el[0] as any).v = 1; }); // re-render
     cy.wait(50);
-    cy.then(() => { window.dispatchEvent(new CustomEvent('pandora-rg-evt')); });   // must NOT fire again
+    cy.then(() => { window.dispatchEvent(new CustomEvent('pandora-rg-evt')); }); // must NOT fire again
     cy.wait(20);
     cy.get(tag).then(($el) => { expect(($el[0] as any).hits).to.equal(1); });
   });
 
   it('a delegated once listener fires only once across a re-render', () => {
     const tag = uniqueTag('rg-once');
+
     @Register(tag)
     class C extends Component {
       @State() v = 0;
@@ -182,17 +206,18 @@ describe('regression: @Listen({ once: true }) is once-per-connection across re-r
     }
 
     cy.mount(tag);
-    cy.get(`${tag} .item`).click();                          // fires once
-    cy.get(tag).then(($el) => { ($el[0] as any).v = 1; });   // re-render swaps the button
+    cy.get(`${tag} .item`).click(); // fires once
+    cy.get(tag).then(($el) => { ($el[0] as any).v = 1; }); // re-render swaps the button
     cy.wait(50);
     cy.get(`${tag} .item`).should('have.text', 'v1');
-    cy.get(`${tag} .item`).click();                          // must NOT fire again
+    cy.get(`${tag} .item`).click(); // must NOT fire again
     cy.wait(20);
     cy.get(tag).then(($el) => { expect(($el[0] as any).hits).to.equal(1); });
   });
 
   it('a non-once selector listener still re-cycles correctly across a re-render', () => {
     const tag = uniqueTag('rg-once');
+
     @Register(tag)
     class C extends Component {
       @State() v = 1;
@@ -215,12 +240,17 @@ describe('regression: @Listen({ once: true }) is once-per-connection across re-r
 describe('regression: render() can switch between string and lit-html output', () => {
   it('string -> lit -> string transitions render correctly (light DOM)', () => {
     const tag = uniqueTag('rg-mix');
+
     @Register(tag)
     class C extends Component {
       @State() mode = 'lit';
+
       render() {
-        if (this.mode === 'lit') return html`<span class="out">LIT</span>`;
-        return `<span class="out">STR</span>`;
+        if (this.mode === 'lit') {
+          return html`<span class="out">LIT</span>`;
+        }
+
+        return '<span class="out">STR</span>';
       }
     }
 
@@ -239,12 +269,17 @@ describe('regression: render() can switch between string and lit-html output', (
 
   it('lit <-> string transitions render correctly inside a ShadowComponent', () => {
     const tag = uniqueTag('rg-mix-shadow');
+
     @Register(tag)
     class C extends ShadowComponent {
       @State() mode = 'str';
+
       render() {
-        if (this.mode === 'lit') return html`<span class="out">LIT</span>`;
-        return `<span class="out">STR</span>`;
+        if (this.mode === 'lit') {
+          return html`<span class="out">LIT</span>`;
+        }
+
+        return '<span class="out">STR</span>';
       }
     }
 
@@ -270,9 +305,11 @@ describe('regression: @Style is applied once per class', () => {
     class C extends Component { render() { return html`<span>s</span>`; } }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       ($el[0] as any).setStyle({ ':host': { display: 'block', color: 'rgb(255, 0, 0)' } });
     });
+
     cy.get(tag).should('have.css', 'color', 'rgb(255, 0, 0)');
 
     cy.then(() => {
@@ -280,6 +317,7 @@ describe('regression: @Style is applied once per class', () => {
       el2.className = 'second';
       document.querySelector('[data-cy-root]')!.appendChild(el2);
     });
+
     cy.get(`${tag}.second`).should(($el) => { expect(($el[0] as any).isReady).to.be.true; });
     cy.get(tag).first().should('have.css', 'color', 'rgb(255, 0, 0)');
   });
@@ -288,6 +326,7 @@ describe('regression: @Style is applied once per class', () => {
 describe('regression: attribute coercion is round-trip-safe', () => {
   it('coerces clean decimals but preserves ambiguous strings', () => {
     const tag = uniqueTag('rg-coerce');
+
     @Register(tag)
     class C extends Component {
       @Attribute() v: unknown;
@@ -305,6 +344,7 @@ describe('regression: attribute coercion is round-trip-safe', () => {
       ['10.00', 'number:10'],
       ['+1', 'number:1'],
       ['-0', 'number:0'],
+
       // Ambiguous or significant spellings stay strings.
       ['007', 'string:007'],
       ['1e3', 'string:1e3'],
@@ -314,6 +354,7 @@ describe('regression: attribute coercion is round-trip-safe', () => {
     ];
 
     cy.mount(tag);
+
     cases.forEach(([attr, expected]) => {
       cy.get(tag).then(($el) => { $el[0].setAttribute('v', attr); });
       cy.wait(10);
@@ -323,6 +364,7 @@ describe('regression: attribute coercion is round-trip-safe', () => {
 
   it('still coerces empty/true/false attributes to booleans', () => {
     const tag = uniqueTag('rg-coerce');
+
     @Register(tag)
     class C extends Component {
       @Attribute() flag: unknown;

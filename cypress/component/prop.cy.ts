@@ -6,7 +6,7 @@
  * two-way attribute sync, custom attribute names, boolean/undefined
  * coercion, the `{ render: false }` escape hatch, and @Watch integration.
  */
-import { Component, Register, Attribute, Property, Watch, html } from '../../src/index';
+import { Attribute, Component, html, Property, Register, Watch } from '../../src/index';
 import { uniqueTag } from '../support/component';
 
 describe('@Attribute and @Property decorators', () => {
@@ -16,6 +16,7 @@ describe('@Attribute and @Property decorators', () => {
     @Register(tag)
     class TestComp extends Component {
       @Attribute() label = 'hello';
+
       render() {
         return html`<span class="label">${this.label}</span>`;
       }
@@ -31,15 +32,18 @@ describe('@Attribute and @Property decorators', () => {
     @Register(tag)
     class TestComp extends Component {
       @Attribute() label = 'init';
+
       render() {
         return html`<span class="label">${this.label}</span>`;
       }
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       ($el[0] as any).label = 'updated';
     });
+
     cy.wait(50);
     cy.get(tag).should('have.attr', 'label', 'updated');
     cy.get(`${tag} .label`).should('have.text', 'updated');
@@ -51,17 +55,21 @@ describe('@Attribute and @Property decorators', () => {
     @Register(tag)
     class TestComp extends Component {
       @Attribute() label = 'init';
+
       render() {
         return html`<span class="label">${this.label}</span>`;
       }
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       $el[0].setAttribute('label', 'from-attr');
     });
+
     cy.wait(50);
     cy.get(`${tag} .label`).should('have.text', 'from-attr');
+
     cy.get(tag).then(($el) => {
       expect(($el[0] as any).label).to.equal('from-attr');
     });
@@ -74,6 +82,7 @@ describe('@Attribute and @Property decorators', () => {
     class TestComp extends Component {
       @Attribute() label = 'default';
       @Attribute() active = false;
+
       render() {
         return html`
           <span class="label">${this.label}</span>
@@ -86,9 +95,11 @@ describe('@Attribute and @Property decorators', () => {
       const root = document.querySelector('[data-cy-root]')!;
       root.innerHTML = `<${tag} label="from-html" active></${tag}>`;
     });
+
     cy.get(tag, { timeout: 10000 }).should(($el) => {
       expect(($el[0] as any).isReady).to.be.true;
     });
+
     cy.get(`${tag} .label`).should('have.text', 'from-html');
     cy.get(`${tag} .active`).should('have.text', 'true');
     cy.get(tag).should('have.attr', 'label', 'from-html');
@@ -101,15 +112,18 @@ describe('@Attribute and @Property decorators', () => {
     @Register(tag)
     class TestComp extends Component {
       @Attribute('my-label') label = 'default';
+
       render() {
         return html`<span class="label">${this.label}</span>`;
       }
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       ($el[0] as any).label = 'custom';
     });
+
     cy.wait(50);
     cy.get(tag).should('have.attr', 'my-label', 'custom');
     cy.get(`${tag} .label`).should('have.text', 'custom');
@@ -121,15 +135,18 @@ describe('@Attribute and @Property decorators', () => {
     @Register(tag)
     class TestComp extends Component {
       @Property() data = 'secret';
+
       render() {
         return html`<span class="data">${this.data}</span>`;
       }
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       ($el[0] as any).data = 'updated';
     });
+
     cy.wait(50);
     cy.get(tag).should('not.have.attr', 'data');
   });
@@ -140,23 +157,27 @@ describe('@Attribute and @Property decorators', () => {
     @Register(tag)
     class TestComp extends Component {
       @Attribute() label: string | undefined = 'present';
+
       render() {
         return html`<span class="label">${this.label ?? 'none'}</span>`;
       }
     }
 
     cy.mount(tag);
+
     // The field initializer assigns the raw field and bypasses the setter,
     // so we first assign through the setter to establish the attribute.
     cy.get(tag).then(($el) => {
       ($el[0] as any).label = 'present';
     });
+
     cy.wait(50);
     cy.get(tag).should('have.attr', 'label', 'present');
 
     cy.get(tag).then(($el) => {
       ($el[0] as any).label = undefined;
     });
+
     cy.wait(50);
     cy.get(tag).should('not.have.attr', 'label');
   });
@@ -167,24 +188,28 @@ describe('@Attribute and @Property decorators', () => {
     @Register(tag)
     class TestComp extends Component {
       @Attribute() active: boolean = false;
+
       render() {
         return html`<span class="val">${String(this.active)}</span>`;
       }
     }
 
     cy.mount(tag);
+
     // Field initializer bypasses the setter, so the attribute starts unset.
     cy.get(tag).should('not.have.attr', 'active');
 
     cy.get(tag).then(($el) => {
       ($el[0] as any).active = true;
     });
+
     cy.wait(50);
     cy.get(tag).should('have.attr', 'active', '');
 
     cy.get(tag).then(($el) => {
       ($el[0] as any).active = false;
     });
+
     cy.wait(50);
     cy.get(tag).should('not.have.attr', 'active');
   });
@@ -208,10 +233,12 @@ describe('@Attribute and @Property decorators', () => {
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       renderCount = 0;
       ($el[0] as any).mode = 'special';
     });
+
     cy.wait(50).then(() => {
       expect(renderCount).to.equal(0);
       expect(watchCalls).to.deep.equal(['special']);
@@ -233,13 +260,16 @@ describe('@Attribute and @Property decorators', () => {
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       renderCount = 0;
       ($el[0] as any).data = { key: 'value' };
     });
+
     cy.wait(50).then(() => {
       expect(renderCount).to.equal(0);
     });
+
     cy.get(tag).should('not.have.attr', 'data');
   });
 

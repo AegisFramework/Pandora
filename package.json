@@ -1,6 +1,6 @@
 {
 	"name": "@aegis-framework/pandora",
-	"version": "0.6.3",
+	"version": "0.7.0",
 	"description": "Aegis Framework Web Components Library",
 	"type": "module",
 	"main": "./dist/pandora.js",
@@ -16,14 +16,16 @@
 			"types": "./dist/types/browser.d.ts",
 			"import": "./dist/pandora.browser.js",
 			"default": "./dist/pandora.browser.js"
-		}
+		},
+		"./package.json": "./package.json"
 	},
 	"sideEffects": [
+		"./dist/pandora.js",
 		"./dist/pandora.browser.js"
 	],
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/AegisFramework/Pandora.git"
+		"url": "git+https://github.com/AegisFramework/Pandora.git"
 	},
 	"bugs": {
 		"url": "https://github.com/AegisFramework/Pandora/issues"
@@ -41,28 +43,36 @@
 		"library"
 	],
 	"scripts": {
-		"build": "bun clean && bun lint && bun check && bun build:module && bun build:types",
+		"build": "bun run clean && bun run lint && bun run check && bun run build:module && bun run build:types && bun run check:package",
 		"build:module": "bun run scripts/build-bundles.ts",
 		"build:types": "tsc --emitDeclarationOnly --rootDir ./src --declarationDir ./dist/types",
 		"check": "tsc --noEmit && tsc -p cypress/tsconfig.json --noEmit",
-		"lint": "eslint ./src/**/*.ts",
-		"clean": "rm -rf dist",
+		"check:package": "publint --strict && attw --pack . --profile esm-only",
+		"lint": "eslint .",
+		"lint:fix": "eslint . --fix",
+		"clean": "bun -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
 		"test": "cypress run --component",
-		"test:e2e": "cypress run --e2e",
-		"test:open": "cypress open"
+		"test:e2e": "bun run build:module && cypress run --e2e",
+		"test:open": "cypress open",
+		"prepublishOnly": "bun run build"
 	},
 	"dependencies": {
 		"lit-html": "^3.3.3"
 	},
 	"devDependencies": {
+		"@aegis-framework/eslint-config": "^0.1.0",
+		"@arethetypeswrong/cli": "^0.18.5",
 		"@eslint/js": "^10.0.1",
-		"bun": "^1.4.4",
-		"cypress": "^16.3.0",
-		"esbuild": "^0.28.0",
+		"@typescript/native": "npm:typescript@^7.0.2",
+		"bun": "^1.4.5",
+		"cypress": "^16.4.0",
+		"esbuild": "^0.28.2",
 		"eslint": "^10.15.0",
-		"typescript": "~6.0.3",
-		"typescript-eslint": "^8.72.2",
-		"vite": "^8.3.8"
+		"globals": "^17.14.0",
+		"publint": "^0.3.25",
+		"typescript": "npm:@typescript/typescript6@^6.0.2",
+		"typescript-eslint": "^8.74.0",
+		"vite": "^8.4.0"
 	},
 	"files": [
 		"dist/",
@@ -71,5 +81,5 @@
 		"package.json"
 	],
 	"browserslist": "> 0.5%, last 2 versions, not dead",
-	"packageManager": "bun@1.4.4"
+	"packageManager": "bun@1.4.5"
 }

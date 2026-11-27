@@ -3,7 +3,7 @@
  * CustomEvent whose type matches the decorator argument. Default options
  * should bubble so ancestor listeners pick the event up.
  */
-import { Component, Register, Emitter, html } from '../../src/index';
+import { Component, Emitter, html, Register } from '../../src/index';
 import { uniqueTag } from '../support/component';
 
 describe('@Emitter decorator', () => {
@@ -21,13 +21,17 @@ describe('@Emitter decorator', () => {
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       const el = $el[0];
+
       el.addEventListener('my-event', ((e: CustomEvent) => {
         received.push({ name: e.type, detail: e.detail });
       }) as EventListener);
+
       (el as any).fire({ msg: 'hello' });
     });
+
     cy.wait(10).then(() => {
       expect(received).to.have.length(1);
       expect(received[0].name).to.equal('my-event');
@@ -49,12 +53,15 @@ describe('@Emitter decorator', () => {
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       document.addEventListener('bubble-event', () => {
         bubbled = true;
       }, { once: true });
+
       (($el[0]) as any).fire('data');
     });
+
     cy.wait(10).then(() => {
       expect(bubbled).to.be.true;
     });

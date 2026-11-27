@@ -1,4 +1,4 @@
-import { TemplateResult, nothing } from 'lit-html';
+import type { nothing, TemplateResult } from 'lit-html';
 
 // ==========================================
 // CSS Types

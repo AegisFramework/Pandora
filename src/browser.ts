@@ -13,7 +13,7 @@
  * own; once/if Bun grows that capability, the file can go away.
  */
 
-import * as Pandora from './index';
+import * as Pandora from './index.js';
 
 declare global {
   interface Window {

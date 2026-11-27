@@ -1,4 +1,4 @@
-import Registry from './Registry';
+import Registry from './Registry.js';
 
 /**
  * Typed handle to a single Registry state key.
@@ -55,7 +55,7 @@ export interface TypedState<T> {
  * state.theme.set('dark');
  * const unsubscribe = state.user.subscribe(user => console.log(user));
  */
-export function createState<T>(key: string, defaultValue?: T): TypedState<T> {
+export const createState = <T>(key: string, defaultValue?: T): TypedState<T> => {
   if (defaultValue !== undefined && !Registry.hasState(key)) {
     Registry.setState(key, defaultValue);
   }
@@ -76,6 +76,6 @@ export function createState<T>(key: string, defaultValue?: T): TypedState<T> {
     },
     delete(): void {
       Registry.deleteState(key);
-    }
+    },
   };
-}
+};

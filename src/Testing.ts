@@ -8,8 +8,8 @@
  * the document, and reset global Registry state between cases.
  */
 
-import Component from './Component';
-import Registry from './Registry';
+import Component from './Component.js';
+import Registry from './Registry.js';
 
 /**
  * Flush pending microtask renders.
@@ -27,11 +27,11 @@ import Registry from './Registry';
  * await flush();
  * expect(el.textContent).toContain('3');
  */
-export async function flush(): Promise<void> {
-  await new Promise<void>(resolve => queueMicrotask(resolve));
+export const flush = async (): Promise<void> => {
+  await new Promise<void>((resolve) => queueMicrotask(resolve));
 
-  await new Promise<void>(resolve => queueMicrotask(resolve));
-}
+  await new Promise<void>((resolve) => queueMicrotask(resolve));
+};
 
 /**
  * Wait until a component reports that it is ready.
@@ -51,8 +51,9 @@ export async function flush(): Promise<void> {
  * const el = document.querySelector('user-avatar')!;
  * await whenReady(el);
  */
-export function whenReady(element: Element, timeout: number = 5000): Promise<void> {
+export const whenReady = (element: Element, timeout: number = 5000): Promise<void> => {
   const comp = element as Component;
+
   if (comp.isReady) {
     return Promise.resolve();
   }
@@ -84,7 +85,7 @@ export function whenReady(element: Element, timeout: number = 5000): Promise<voi
 
     const poll = setInterval(onReady, 16);
   });
-}
+};
 
 /**
  * Reset Registry state between tests.
@@ -98,11 +99,11 @@ export function whenReady(element: Element, timeout: number = 5000): Promise<voi
  *   resetRegistry();
  * });
  */
-export function resetRegistry(): void {
+export const resetRegistry = (): void => {
   Registry.clearState();
   Registry.clearSubscriptions();
   Registry.clearMiddleware();
-}
+};
 
 /**
  * Create a component, append it to the DOM, and wait for it to be ready.
@@ -120,7 +121,7 @@ export function resetRegistry(): void {
  * const el = await mount<MyGreeting>('my-greeting', document.body, '<span slot="name">Ada</span>');
  * expect(el.textContent).toContain('Ada');
  */
-export async function mount<T extends Component = Component>(tagName: string, container?: Element, innerHTML?: string): Promise<T> {
+export const mount = async <T extends Component = Component>(tagName: string, container?: Element, innerHTML?: string): Promise<T> => {
   const root = container ?? document.body;
   const wrapper = document.createElement('div');
 
@@ -132,4 +133,4 @@ export async function mount<T extends Component = Component>(tagName: string, co
   await whenReady(element);
 
   return element;
-}
+};

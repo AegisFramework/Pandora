@@ -1,8 +1,8 @@
-import { render as litRender, TemplateResult, nothing } from 'lit-html';
+import { nothing, render as litRender, type TemplateResult } from 'lit-html';
 
-import Component from './Component';
-import { deserializeCSS } from './Util';
-import { Style } from './Types';
+import Component from './Component.js';
+import type { Style } from './Types.js';
+import { deserializeCSS } from './Util.js';
 
 /**
  * Component subclass that renders into an open shadow root instead of the host
@@ -71,6 +71,9 @@ class ShadowComponent extends Component {
   constructor() {
     super();
     this._shadowDOM = this.attachShadow({ mode: 'open' });
+
+    // Scroll events don't leave the shadow root, so it's watched too.
+    this._trackScrolling(this._shadowDOM);
   }
 
   /**
@@ -119,7 +122,7 @@ class ShadowComponent extends Component {
     } else if (typeof style === 'string') {
       if (!reset) {
         const existingRules = Array.from(staticComponent._styleSheet.cssRules || [])
-          .map(rule => rule.cssText)
+          .map((rule) => rule.cssText)
           .join('\n');
 
         cssText = existingRules + '\n' + style;
@@ -135,6 +138,14 @@ class ShadowComponent extends Component {
     this._shadowDOM.adoptedStyleSheets = [staticComponent._styleSheet];
 
     return staticComponent._sharedStyle;
+  }
+
+  /**
+   * @internal
+   * Where a shadow component renders: its shadow root.
+   */
+  protected override _renderRoot(): ParentNode {
+    return this._shadowDOM;
   }
 
   /**

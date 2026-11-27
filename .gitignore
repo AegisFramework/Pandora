@@ -16,3 +16,11 @@ docs
 !.yarn/releases
 !.yarn/sdks
 !.yarn/versions
+
+# Build output, rebuilt by `bun run build`
+dist/
+
+# Cypress output
+cypress/downloads
+cypress/screenshots
+cypress/videos

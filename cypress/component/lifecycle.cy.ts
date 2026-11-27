@@ -4,7 +4,7 @@
  * on @State mutations. The remove-then-append dance simulates a real DOM move
  * so the framework can tell first-connect from later ones.
  */
-import { Component, Register, State, html } from '../../src/index';
+import { Component, html, Register, State } from '../../src/index';
 import { uniqueTag } from '../support/component';
 
 describe('Component lifecycle', () => {
@@ -25,6 +25,7 @@ describe('Component lifecycle', () => {
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       expect(($el[0] as any).mountCount).to.equal(1);
     });
@@ -36,7 +37,9 @@ describe('Component lifecycle', () => {
       el.remove();
       parent.appendChild(el);
     });
+
     cy.wait(50);
+
     cy.get(tag).then(($el) => {
       expect(($el[0] as any).mountCount).to.equal(1);
     });
@@ -59,6 +62,7 @@ describe('Component lifecycle', () => {
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       expect(($el[0] as any).reconnectCount).to.equal(0);
     });
@@ -69,7 +73,9 @@ describe('Component lifecycle', () => {
       el.remove();
       parent.appendChild(el);
     });
+
     cy.wait(50);
+
     cy.get(tag).then(($el) => {
       expect(($el[0] as any).reconnectCount).to.equal(1);
     });
@@ -93,9 +99,11 @@ describe('Component lifecycle', () => {
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       ($el[0] as any).count = 42;
     });
+
     cy.wait(10).then(() => {
       expect(changes).to.deep.include.members([['count', 0, 42]]);
     });
@@ -118,6 +126,7 @@ describe('Component lifecycle', () => {
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       expect(($el[0] as any).willMountCount).to.equal(1);
     });
@@ -128,7 +137,9 @@ describe('Component lifecycle', () => {
       el.remove();
       parent.appendChild(el);
     });
+
     cy.wait(50);
+
     cy.get(tag).then(($el) => {
       expect(($el[0] as any).willMountCount).to.equal(2);
     });
@@ -150,9 +161,11 @@ describe('Component lifecycle', () => {
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       $el[0].remove();
     });
+
     cy.wait(50).then(() => {
       expect(willUnmountFired).to.be.true;
     });
@@ -179,8 +192,10 @@ describe('Component lifecycle', () => {
       const el = $el[0];
       el.parentElement!.appendChild(el);
     });
+
     // Let both async lifecycle hooks settle completely before writing state.
     cy.wait(50);
+
     cy.get(tag).should(($el) => {
       expect(($el[0] as any).isReady).to.be.true;
       expect(($el[0] as any).isConnected).to.be.true;
@@ -189,6 +204,7 @@ describe('Component lifecycle', () => {
     cy.get(tag).then(($el) => {
       ($el[0] as any).count = 5;
     });
+
     cy.get(`${tag} .count`).should('have.text', '5');
   });
 
@@ -203,9 +219,11 @@ describe('Component lifecycle', () => {
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       const el = $el[0] as Component;
       el.remove();
+
       // Matches the native `Node.isConnected` the getter shadows.
       expect(el.isConnected).to.be.false;
       expect(el.isReady).to.be.false;
@@ -228,9 +246,11 @@ describe('Component lifecycle', () => {
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       $el[0].remove();
     });
+
     cy.wait(50).then(() => {
       expect(didUnmountFired).to.be.true;
     });

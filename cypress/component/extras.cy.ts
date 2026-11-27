@@ -6,10 +6,20 @@
  * ShadowComponent subclasses.
  */
 import {
-  Component, ShadowComponent, Registry, Register,
-  State, Property, Subscribe, Attribute, Watch,
-  ClassList, Slot, createState,
-  testing, html
+  Attribute,
+  ClassList,
+  Component,
+  createState,
+  html,
+  Property,
+  Register,
+  Registry,
+  ShadowComponent,
+  Slot,
+  State,
+  Subscribe,
+  testing,
+  Watch,
 } from '../../src/index';
 import { uniqueTag } from '../support/component';
 
@@ -24,6 +34,7 @@ describe('testing helpers', () => {
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(async ($el) => {
       const comp = $el[0] as any;
       comp.count = 42;
@@ -97,12 +108,14 @@ describe('createState() typed store', () => {
     }
 
     cy.mount(tag);
+
     // @Subscribe wraps connectedCallback on the instance, but the browser
     // invokes the prototype method — so we manually activate the subscription.
     cy.get(tag).then(async ($el) => {
       await ($el[0] as any).connectedCallback();
       ($el[0] as any).forceRender();
     });
+
     cy.wait(50);
     cy.get(`${tag} .count`).should('contain.text', '10');
     cy.then(() => counter.set(99));
@@ -124,14 +137,18 @@ describe('@ClassList decorator', () => {
 
     cy.mount(tag);
     cy.get(tag).should('not.have.class', 'active');
+
     cy.get(tag).then(($el) => {
       ($el[0] as any).open = true;
     });
+
     cy.wait(10);
     cy.get(tag).should('have.class', 'active');
+
     cy.get(tag).then(($el) => {
       ($el[0] as any).open = false;
     });
+
     cy.wait(10);
     cy.get(tag).should('not.have.class', 'active');
   });
@@ -148,9 +165,11 @@ describe('@ClassList decorator', () => {
 
     cy.mount(tag);
     cy.get(tag).should('not.have.class', 'mode-nvl');
+
     cy.get(tag).then(($el) => {
       ($el[0] as any).mode = 'nvl';
     });
+
     cy.wait(10);
     cy.get(tag).should('have.class', 'mode-nvl');
   });
@@ -183,10 +202,12 @@ describe('@ClassList decorator', () => {
     cy.mount(tag);
     cy.get(tag).should('not.have.class', 'active');
     cy.get(tag).should('not.have.class', 'selected');
+
     cy.get(tag).then(($el) => {
       ($el[0] as any).open = true;
       ($el[0] as any).chosen = true;
     });
+
     cy.wait(10);
     cy.get(tag).should('have.class', 'active');
     cy.get(tag).should('have.class', 'selected');
@@ -205,11 +226,14 @@ describe('lifecycle CustomEvents', () => {
 
     cy.then(() => {
       const root = document.querySelector('[data-cy-root]')!;
+
       root.addEventListener('pandora:ready', (e: Event) => {
         detail = (e as CustomEvent).detail;
       }, { once: true });
+
       root.innerHTML = `<${tag}></${tag}>`;
     });
+
     cy.wait(100).then(() => {
       expect(detail).to.not.be.null;
       expect(detail.tag).to.equal(tag);
@@ -227,12 +251,14 @@ describe('lifecycle CustomEvents', () => {
     }
 
     cy.mount(tag);
+
     // The listener has to sit on the element itself — by the time the event
     // would bubble, the node is already detached from the tree.
     cy.get(tag).then(($el) => {
       $el[0].addEventListener('pandora:unmount', () => { unmountFired = true; }, { once: true });
       $el[0].remove();
     });
+
     cy.wait(50).then(() => {
       expect(unmountFired).to.be.true;
     });
@@ -253,6 +279,7 @@ describe('@Slot decorator', () => {
     }
 
     cy.mount(tag, 'Hello');
+
     cy.get(tag).then(($el) => {
       const comp = $el[0] as any;
       expect(comp.defaultSlot).to.not.be.null;
@@ -273,6 +300,7 @@ describe('@Slot decorator', () => {
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       expect(($el[0] as any).missingSlot).to.be.null;
     });
@@ -291,6 +319,7 @@ describe('@Slot decorator', () => {
     }
 
     cy.mount(tag, '<span slot="header">Title</span>');
+
     cy.get(tag).then(($el) => {
       const comp = $el[0] as any;
       expect(comp.headerSlot).to.not.be.null;

@@ -5,7 +5,7 @@
  * escape hatches. Several specs use cy.wait() to let the microtask-scheduled
  * render flush before asserting.
  */
-import { Component, Register, State, Watch, html, nothing } from '../../src/index';
+import { Component, html, nothing, Register, State, Watch } from '../../src/index';
 import { uniqueTag } from '../support/component';
 
 describe('Render and batching', () => {
@@ -29,7 +29,10 @@ describe('Render and batching', () => {
       @State() show = true;
 
       render() {
-        if (!this.show) return '';
+        if (!this.show) {
+          return '';
+        }
+
         return html`<span class="content">visible</span>`;
       }
     }
@@ -40,7 +43,9 @@ describe('Render and batching', () => {
     cy.get(tag).then(($el) => {
       ($el[0] as any).show = false;
     });
+
     cy.wait(50);
+
     cy.get(tag).then(($el) => {
       expect($el[0].innerHTML.trim()).to.equal('');
     });
@@ -54,7 +59,10 @@ describe('Render and batching', () => {
       @State() show = true;
 
       render() {
-        if (!this.show) return nothing;
+        if (!this.show) {
+          return nothing;
+        }
+
         return html`<span class="content">visible</span>`;
       }
     }
@@ -65,6 +73,7 @@ describe('Render and batching', () => {
     cy.get(tag).then(($el) => {
       ($el[0] as any).show = false;
     });
+
     cy.wait(50);
     cy.get(`${tag} .content`).should('not.exist');
   });
@@ -77,11 +86,12 @@ describe('Render and batching', () => {
       @State() open = false;
 
       render() {
-        return `<div class="shell"><slot></slot></div>`;
+        return '<div class="shell"><slot></slot></div>';
       }
     }
 
     cy.mount(tag, '<span class="child">inner</span>');
+
     // If the default-value assignment triggered a render, the light-DOM child would be wiped.
     cy.wait(100);
     cy.get(`${tag} .child`).should('have.text', 'inner');
@@ -93,7 +103,7 @@ describe('Render and batching', () => {
     @Register(tag)
     class ContainerComp extends Component {
       render() {
-        return `<div class="shell"><slot></slot></div><p class="after">after</p>`;
+        return '<div class="shell"><slot></slot></div><p class="after">after</p>';
       }
     }
 
@@ -122,15 +132,18 @@ describe('Render and batching', () => {
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       watchCalls.length = 0;
       const comp = $el[0] as any;
+
       comp.batch(() => {
         comp.x = 1;
         comp.y = 2;
         comp.z = 3;
       });
     });
+
     cy.wait(10).then(() => {
       expect(watchCalls).to.deep.equal([['x', 1], ['y', 2], ['z', 3]]);
     });
@@ -157,15 +170,18 @@ describe('Render and batching', () => {
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       watchCalls.length = 0;
       didChangeCalls.length = 0;
       const comp = $el[0] as any;
+
       comp.batch(() => {
         comp.x = 1;
         comp.x = 0;
       });
     });
+
     cy.wait(10).then(() => {
       expect(watchCalls, 'watcher should not fire for net no-op').to.deep.equal([]);
       expect(didChangeCalls, 'didChange should not fire for net no-op').to.deep.equal([]);
@@ -188,14 +204,17 @@ describe('Render and batching', () => {
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       renderCount = 0;
       const comp = $el[0] as any;
+
       comp.batch(() => {
         comp.a = 10;
         comp.b = 20;
       });
     });
+
     cy.wait(50).then(() => {
       expect(renderCount).to.equal(1);
     });
@@ -213,12 +232,15 @@ describe('Render and batching', () => {
     cy.then(() => {
       const root = document.querySelector('[data-cy-root]')!;
       const el = document.createElement(tag) as any;
+
       // Register the callback before insertion to prove it fires once the element connects.
       el.ready(() => {
         readyFired = true;
       });
+
       root.appendChild(el);
     });
+
     cy.wait(100).then(() => {
       expect(readyFired).to.be.true;
     });
@@ -238,6 +260,7 @@ describe('Render and batching', () => {
         readyFired = true;
       });
     });
+
     cy.wait(10).then(() => {
       expect(readyFired).to.be.true;
     });
@@ -260,10 +283,12 @@ describe('Render and batching', () => {
 
     cy.get(tag).then(($el) => {
       const comp = $el[0] as any;
+
       // `value` is a plain field, so we need forceRender() to push the change through.
       comp.value = 'updated';
       comp.forceRender();
     });
+
     cy.wait(50);
     cy.get(`${tag} .value`).should('have.text', 'updated');
   });

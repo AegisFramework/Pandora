@@ -4,7 +4,7 @@
  * access, cache invalidation when a dependency changes, and tracking
  * across multiple dependencies.
  */
-import { Component, Register, State, Computed, html } from '../../src/index';
+import { Component, Computed, html, Register, State } from '../../src/index';
 import { uniqueTag } from '../support/component';
 
 describe('@Computed decorator', () => {
@@ -29,6 +29,7 @@ describe('@Computed decorator', () => {
 
     cy.mount(tag);
     cy.get(`${tag} .count`).should('have.text', '3');
+
     cy.get(tag).then(($el) => {
       computeCount = 0;
       const comp = $el[0] as any;
@@ -57,9 +58,11 @@ describe('@Computed decorator', () => {
 
     cy.mount(tag);
     cy.get(`${tag} .count`).should('have.text', '2');
+
     cy.get(tag).then(($el) => {
       ($el[0] as any).items = ['a', 'b', 'c', 'd'];
     });
+
     cy.wait(50);
     cy.get(`${tag} .count`).should('have.text', '4');
   });
@@ -88,12 +91,14 @@ describe('@Computed decorator', () => {
     cy.get(tag).then(($el) => {
       ($el[0] as any).firstName = 'Jane';
     });
+
     cy.wait(50);
     cy.get(`${tag} .name`).should('have.text', 'Jane Doe');
 
     cy.get(tag).then(($el) => {
       ($el[0] as any).lastName = 'Smith';
     });
+
     cy.wait(50);
     cy.get(`${tag} .name`).should('have.text', 'Jane Smith');
   });

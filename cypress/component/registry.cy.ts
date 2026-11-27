@@ -4,7 +4,7 @@
  * use() middleware hook that intercepts render output. Several specs hand-
  * append elements to the DOM to isolate timing from cy.mount().
  */
-import { Component, Registry, Register, State, Emitter, Attribute, html } from '../../src/index';
+import { Attribute, Component, Emitter, html, Register, Registry, State } from '../../src/index';
 import { uniqueTag } from '../support/component';
 
 describe('Registry — register, evolve, alias, instantiate', () => {
@@ -35,6 +35,7 @@ describe('Registry — register, evolve, alias, instantiate', () => {
 
       Registry.evolve(tag, V2 as any, true);
     });
+
     cy.wait(100);
     cy.get(`${tag} .version`).should('have.text', 'v2');
 
@@ -49,6 +50,7 @@ describe('Registry — register, evolve, alias, instantiate', () => {
 
       Registry.evolve(tag, V3 as any, true);
     });
+
     cy.wait(100);
     cy.get(`${tag} .version`).should('have.text', 'v3');
 
@@ -56,6 +58,7 @@ describe('Registry — register, evolve, alias, instantiate', () => {
     cy.get(tag).then(($el) => {
       ($el[0] as any).count = 42;
     });
+
     cy.wait(50);
     cy.get(`${tag} .count`).should('have.text', '42');
   });
@@ -80,6 +83,7 @@ describe('Registry — register, evolve, alias, instantiate', () => {
     cy.get(tag, { timeout: 10000 }).should(($el) => {
       expect(($el[0] as any).isReady).to.be.true;
     });
+
     cy.get(tag).then(($el) => {
       const el = $el[0];
       expect(el.getAttribute('title')).to.equal('Hello');
@@ -93,6 +97,7 @@ describe('Registry — register, evolve, alias, instantiate', () => {
     class V1 extends Component {
       render() { return html`<span class="v">v1</span>`; }
     }
+
     Registry.register(tag, V1 as any);
 
     @Register(uniqueTag('dummy-v2'), { defer: true })
@@ -107,6 +112,7 @@ describe('Registry — register, evolve, alias, instantiate', () => {
 
     cy.then(() => {
       const el = document.createElement(tag) as any;
+
       // Assign a V2-only field before insertion; evolve() must route it through when the element upgrades.
       el.foo = 'hello';
       document.querySelector('[data-cy-root]')!.appendChild(el);
@@ -122,6 +128,7 @@ describe('Registry — register, evolve, alias, instantiate', () => {
     class V1 extends Component {
       render() { return html`<span class="v">v1</span>`; }
     }
+
     Registry.register(originalTag, V1 as any);
     Registry.alias(aliasTag, originalTag);
 
@@ -150,6 +157,7 @@ describe('Registry — register, evolve, alias, instantiate', () => {
     class V1 extends Component {
       render() { return html`<span class="v">v1</span>`; }
     }
+
     Registry.register(tag, V1 as any);
 
     class V2 extends Component {
@@ -171,6 +179,7 @@ describe('Registry — register, evolve, alias, instantiate', () => {
     class V1 extends Component {
       render() { return html`<span class="v">v1</span>`; }
     }
+
     Registry.register(tag, V1 as any);
 
     class V2 extends Component {
@@ -190,6 +199,7 @@ describe('Registry — register, evolve, alias, instantiate', () => {
       fresh.className = 'fresh';
       root.appendChild(fresh);
     });
+
     cy.get(`${tag}.fresh .v`, { timeout: 2000 }).should('have.text', 'v2');
   });
 
@@ -200,6 +210,7 @@ describe('Registry — register, evolve, alias, instantiate', () => {
     class TestComp extends Component {
       // Leaving the default out avoids a syncToAttribute call during construction.
       @Attribute('my-label') label: string | undefined;
+
       render() {
         return html`<span>${this.label ?? ''}</span>`;
       }
@@ -209,9 +220,11 @@ describe('Registry — register, evolve, alias, instantiate', () => {
       const el = Registry.instantiate(tag, { label: 'Hello' });
       document.querySelector('[data-cy-root]')!.appendChild(el);
     });
+
     cy.get(tag, { timeout: 10000 }).should(($el) => {
       expect(($el[0] as any).isReady).to.be.true;
     });
+
     cy.get(tag).then(($el) => {
       const el = $el[0];
       expect(el.getAttribute('my-label'), 'custom attribute name set').to.equal('Hello');
@@ -240,6 +253,7 @@ describe('Registry — register, evolve, alias, instantiate', () => {
     cy.get(tag, { timeout: 10000 }).should(($el) => {
       expect(($el[0] as any).isReady).to.be.true;
     });
+
     cy.get(tag).then(($el) => {
       const el = $el[0];
       expect(el.hasAttribute('items')).to.be.false;
@@ -264,6 +278,7 @@ describe('Registry — register, evolve, alias, instantiate', () => {
         if (renderType === 'string' && typeof value === 'string') {
           return value.replace('original', 'modified');
         }
+
         return value;
       });
     });
@@ -273,7 +288,9 @@ describe('Registry — register, evolve, alias, instantiate', () => {
 
     // Unsubscribe so the middleware does not pollute later specs in the same batch.
     cy.then(() => {
-      if (unsubMiddleware) unsubMiddleware();
+      if (unsubMiddleware) {
+        unsubMiddleware();
+      }
     });
   });
 
@@ -292,9 +309,11 @@ describe('Registry — register, evolve, alias, instantiate', () => {
       const root = document.querySelector('[data-cy-root]')!;
       root.innerHTML = `<${tag}></${tag}><${aliasTag}></${aliasTag}>`;
     });
+
     cy.get(tag, { timeout: 10000 }).should(($el) => {
       expect(($el[0] as any).isReady).to.be.true;
     });
+
     cy.get(aliasTag, { timeout: 10000 }).should(($el) => {
       expect(($el[0] as any).isReady).to.be.true;
     });
@@ -306,8 +325,10 @@ describe('Registry — register, evolve, alias, instantiate', () => {
       class Updated extends Component {
         render() { return html`<span class="ver">v2</span>`; }
       }
+
       Registry.evolve(tag, Updated as any, true);
     });
+
     cy.wait(100);
 
     // Both the original tag and its alias should now render v2.
@@ -325,7 +346,7 @@ describe('Registry — register, evolve, alias, instantiate', () => {
 
     Registry.lazy(tag, async () => {
       loadCount++;
-      await new Promise(resolve => setTimeout(resolve, 50));
+      await new Promise((resolve) => setTimeout(resolve, 50));
       return RealComp as any;
     });
 
@@ -335,6 +356,7 @@ describe('Registry — register, evolve, alias, instantiate', () => {
     });
 
     cy.get(`${tag} .lazy`, { timeout: 10000 }).should('have.length', 2);
+
     cy.then(() => {
       expect(loadCount).to.equal(1);
     });
@@ -373,6 +395,7 @@ describe('Registry — register, evolve, alias, instantiate', () => {
     class ManualComp extends Component {
       render() { return html`<span class="manual">registered</span>`; }
     }
+
     ManualComp.tag = tag;
     ManualComp.register();
 

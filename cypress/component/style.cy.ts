@@ -3,7 +3,7 @@
  * Components (where :host is rewritten to the tag selector) and
  * ShadowComponents (where :host is honored natively by the shadow root).
  */
-import { Component, ShadowComponent, Register, Style, html } from '../../src/index';
+import { Component, html, Register, ShadowComponent, Style } from '../../src/index';
 import { uniqueTag } from '../support/component';
 
 describe('@Style decorator', () => {
@@ -51,13 +51,14 @@ describe('@Style decorator', () => {
     });
 
     cy.get(tag).should('have.length', 2);
+
     cy.get(tag).then(($els) => {
       ($els[0] as unknown as TestComp).setStyle({ '.one': { color: 'red' } });
       ($els[1] as unknown as TestComp).setStyle({ '.two': { color: 'blue' } });
 
       const rules = Array.from(document.adoptedStyleSheets)
-        .flatMap(sheet => Array.from(sheet.cssRules))
-        .map(rule => rule.cssText)
+        .flatMap((sheet) => Array.from(sheet.cssRules))
+        .map((rule) => rule.cssText)
         .join('\n');
 
       expect(rules).to.include(`${tag} .one`);
@@ -79,12 +80,13 @@ describe('@Style decorator', () => {
     });
 
     cy.get(tag).should('have.length', 2);
+
     cy.get(tag).then(($els) => {
       ($els[0] as unknown as TestComp).setStyle({ '.one': { color: 'red' } });
       ($els[1] as unknown as TestComp).setStyle({ '.two': { color: 'blue' } });
 
       const rules = Array.from(($els[0] as unknown as TestComp).shadowRoot.adoptedStyleSheets[0].cssRules)
-        .map(rule => rule.cssText)
+        .map((rule) => rule.cssText)
         .join('\n');
 
       expect(rules).to.include('.one');

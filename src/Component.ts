@@ -1,19 +1,52 @@
-import { render as litRender, TemplateResult, nothing } from 'lit-html';
+import { nothing, render as litRender, type TemplateResult } from 'lit-html';
+
+import { keepFocusAndScroll } from './RenderState.js';
+import type { AttrHandler, Style, SubscribeHandler, TemplateFunction, TemplateValue } from './Types.js';
 import {
+  ATTR_HANDLERS,
   callAsync,
   deserializeCSS,
   isTemplateResult,
-  parseAttributeValue,
-  resolveListenerTarget,
-  PROP_ATTRIBUTES,
-  WATCH_HANDLERS,
   LISTEN_HANDLERS,
+  parseAttributeValue,
+  PROP_ATTRIBUTES,
+  resolveListenerTarget,
   STYLE_METADATA,
-  ATTR_HANDLERS,
   SUBSCRIBE_HANDLERS,
-} from './Util';
-import type { AttrHandler, SubscribeHandler } from './Types';
-import { Style, TemplateValue, TemplateFunction } from './Types';
+  WATCH_HANDLERS,
+  writePendingAttributes,
+} from './Util.js';
+
+/** The connected instances of each component class, by class. */
+const CONNECTED_INSTANCES = new WeakMap<object, Set<Component>>();
+
+/** What `connectedInstances()` returns for a class with none. */
+const NO_INSTANCES: ReadonlySet<never> = new Set();
+
+/**
+ * Takes the properties an element was given before its class was defined:
+ * `element.items = [...]` on an element the parser created before the
+ * script that defines it ran. The class's own fields would hide them, so
+ * they're taken off the element before any field is initialized, and
+ * `connectedCallback` assigns them again, through the class's setters.
+ */
+const takeValuesBeforeUpgrade = (element: HTMLElement): Map<string, unknown> | undefined => {
+  const keys = Object.keys(element);
+
+  if (keys.length === 0) {
+    return undefined;
+  }
+
+  const slots = element as unknown as Record<string, unknown>;
+  const values = new Map<string, unknown>();
+
+  for (const key of keys) {
+    values.set(key, slots[key]);
+    delete slots[key];
+  }
+
+  return values;
+};
 
 /**
  * The base class every Pandora component extends.
@@ -45,6 +78,30 @@ import { Style, TemplateValue, TemplateFunction } from './Types';
  * // <my-greeting></my-greeting>
  */
 class Component extends HTMLElement {
+  /**
+   * Values the element was given before its class was defined. Declared
+   * first, so it's taken before any field initializer can hide them.
+   *
+   * @internal
+   */
+  private _valuesBeforeUpgrade: Map<string, unknown> | undefined = takeValuesBeforeUpgrade(this);
+
+  /**
+   * The elements inside the component that have been scrolled, so a string
+   * render can scroll their replacements back to the same place.
+   *
+   * @internal
+   */
+  protected _scrolledElements: Set<Element> = new Set();
+
+  /**
+   * The class this instance was counted under in `connectedInstances()`
+   * while it's connected.
+   *
+   * @internal
+   */
+  private _connectedAs?: object;
+
   /**
    * The inner HTML the component was mounted with, captured before the first
    * render runs. Exposed publicly as `slotContent`.
@@ -157,6 +214,26 @@ class Component extends HTMLElement {
    * @internal
    */
   protected static _template?: string | TemplateFunction;
+
+  /**
+   * Whether a string render gives back focus and scroll positions.
+   *
+   * A `render()` that returns a string replaces every element inside the
+   * component, so the browser loses which one had focus and how far each
+   * was scrolled. Turn this on and Pandora finds the replacement of the
+   * focused element and of each scrolled one, by its `data-key`, its `id`
+   * or its position, and restores them. lit-html renders keep their
+   * elements and don't need it.
+   *
+   * It's off by default because components that already move focus
+   * themselves after a render (in `didRender()`) expect it to be lost.
+   *
+   * @example
+   * class TrackList extends Component {
+   *   static override keepFocusAndScroll = true;
+   * }
+   */
+  static keepFocusAndScroll: boolean = false;
 
   /**
    * Backing storage for attributes registered manually through the
@@ -461,6 +538,78 @@ class Component extends HTMLElement {
     this._style = {};
     this._batching = false;
     this._batchedChanges = [];
+    this._trackScrolling(this);
+  }
+
+  /**
+   * The instances of this class that are in the document right now, in the
+   * order they connected. Only instances of exactly this class: a subclass
+   * has its own set. Use it to reach every live instance without searching
+   * the DOM, including the ones inside other components' shadow roots.
+   *
+   * The set is live: it changes as instances connect and disconnect. Copy it
+   * (`[...Dialog.connectedInstances()]`) before iterating if what you do can
+   * add or remove components.
+   *
+   * @returns A read-only view of the connected instances.
+   *
+   * @example
+   * for (const dialog of Dialog.connectedInstances()) {
+   *   dialog.close();
+   * }
+   */
+  static connectedInstances<T extends typeof Component>(this: T): ReadonlySet<InstanceType<T>> {
+    return (CONNECTED_INSTANCES.get(this) ?? NO_INSTANCES) as ReadonlySet<InstanceType<T>>;
+  }
+
+  /**
+   * Where the component renders: the element itself. `ShadowComponent`
+   * returns its shadow root.
+   *
+   * @internal
+   */
+  protected _renderRoot(): ParentNode {
+    return this;
+  }
+
+  /**
+   * Notes the elements under `root` that the user (or code) scrolls. Scroll
+   * events don't bubble, so this listens in the capture phase.
+   *
+   * @internal
+   */
+  protected _trackScrolling(root: EventTarget): void {
+    root.addEventListener('scroll', (event) => {
+      if (event.target instanceof Element && event.target !== this) {
+        this._scrolledElements.add(event.target);
+      }
+    }, { capture: true, passive: true });
+  }
+
+  /**
+   * Assigns the values the element was given before its class was defined,
+   * through the class's own setters and reactive fields.
+   *
+   * @internal
+   */
+  private _assignValuesBeforeUpgrade(): void {
+    const values = this._valuesBeforeUpgrade;
+
+    if (values === undefined) {
+      return;
+    }
+
+    this._valuesBeforeUpgrade = undefined;
+
+    const tag = (this.constructor as typeof Component).tag;
+
+    for (const [key, value] of values) {
+      try {
+        (this as unknown as Record<string, unknown>)[key] = value;
+      } catch (error) {
+        console.warn(`[Pandora] <${tag}> was given \`${key}\` before it was defined, and the value couldn't be kept: ${(error as Error).message}`);
+      }
+    }
   }
 
   /**
@@ -641,6 +790,7 @@ class Component extends HTMLElement {
 
       if (changes.length > 0) {
         let hasRenderableChange = false;
+
         for (const { property, oldValue, newValue, shouldRender, source } of changes) {
           // Drop net no-ops (A → B → A within the same batch) so watchers
           // and didChange never observe a change that ultimately didn't happen.
@@ -894,6 +1044,21 @@ class Component extends HTMLElement {
     const isLit = isTemplateResult(result) || result === nothing;
     const appliedType: 'string' | 'lit' = isLit ? 'lit' : 'string';
 
+    if (!isLit && typeof result !== 'string') {
+      const kind = Array.isArray(result) ? 'an array' : `a ${typeof result}`;
+
+      throw new TypeError(
+        `[Pandora] <${ctor.tag}>'s render() returned ${kind}. Return a string, an html\`\` template, \`nothing\` `
+        + '(to clear the content) or undefined (to leave it as it is). To render a list, put it in a template: html`${items}`.',
+      );
+    }
+
+    // A string render replaces every element, so note the focus and scroll
+    // positions first (before a renderer switch wipes the root, too).
+    const restoreFocusAndScroll = !isLit && ctor.keepFocusAndScroll
+      ? keepFocusAndScroll(this._renderRoot(), this._scrolledElements)
+      : null;
+
     // A switch between string and lit output leaves the previous renderer's
     // bookkeeping dangling, so wipe the root before the new renderer writes.
     if (this._lastRenderType !== undefined && this._lastRenderType !== appliedType) {
@@ -904,6 +1069,7 @@ class Component extends HTMLElement {
       this._applyLitRender(result as TemplateResult | typeof nothing);
     } else {
       this._applyStringRender((result as string).trim());
+      restoreFocusAndScroll?.();
     }
 
     this._lastRenderType = appliedType;
@@ -969,13 +1135,15 @@ class Component extends HTMLElement {
       } else {
         staticComponent._sharedStyle = { ...style };
       }
+
       this._style = staticComponent._sharedStyle;
       cssText = deserializeCSS(staticComponent._sharedStyle, staticComponent.tag);
     } else if (typeof style === 'string') {
       if (!reset) {
         const existingRules = Array.from(staticComponent._styleSheet.cssRules || [])
-          .map(rule => rule.cssText)
+          .map((rule) => rule.cssText)
           .join('\n');
+
         cssText = existingRules + '\n' + style;
       } else {
         cssText = style;
@@ -1021,7 +1189,9 @@ class Component extends HTMLElement {
     callback: (this: this, ev: HTMLElementEventMap[K]) => any,
     options?: boolean | AddEventListenerOptions
   ): this;
+
   on(event: string, callback: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions): this;
+
   on(event: string, callback: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions): this {
     this.addEventListener(event, callback, options);
     return this;
@@ -1050,7 +1220,9 @@ class Component extends HTMLElement {
     callback: (this: this, ev: HTMLElementEventMap[K]) => any,
     options?: boolean | EventListenerOptions
   ): this;
+
   off(event: string, callback: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions): this;
+
   off(event: string, callback: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions): this {
     this.removeEventListener(event, callback, options);
     return this;
@@ -1077,7 +1249,9 @@ class Component extends HTMLElement {
     callback: (this: this, ev: HTMLElementEventMap[K]) => any,
     options?: boolean | AddEventListenerOptions
   ): this;
+
   once(event: string, callback: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions): this;
+
   once(event: string, callback: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions): this {
     const opts = typeof options === 'boolean' ? { capture: options, once: true } : { ...options, once: true };
     this.addEventListener(event, callback, opts);
@@ -1115,8 +1289,9 @@ class Component extends HTMLElement {
       bubbles: true,
       cancelable: true,
       composed: true,
-      ...options
+      ...options,
     });
+
     return this.dispatchEvent(customEvent);
   }
 
@@ -1337,6 +1512,37 @@ class Component extends HTMLElement {
   public didChange(_property: string, _oldValue: unknown, _newValue: unknown, _source?: string): void {}
 
   /**
+   * Adds the instance to its class's `connectedInstances()`.
+   *
+   * @internal
+   */
+  private _countAsConnected(): void {
+    const componentClass = this.constructor;
+    let instances = CONNECTED_INSTANCES.get(componentClass);
+
+    if (instances === undefined) {
+      instances = new Set();
+      CONNECTED_INSTANCES.set(componentClass, instances);
+    }
+
+    instances.add(this);
+    this._connectedAs = componentClass;
+  }
+
+  /**
+   * Removes the instance from the `connectedInstances()` it was added to,
+   * even if `evolve()` has changed its class since.
+   *
+   * @internal
+   */
+  private _stopCountingAsConnected(): void {
+    if (this._connectedAs !== undefined) {
+      CONNECTED_INSTANCES.get(this._connectedAs)?.delete(this);
+      this._connectedAs = undefined;
+    }
+  }
+
+  /**
    * The standard custom-elements hook Pandora uses to drive mounting.
    *
    * Pandora runs `@Subscribe` activation, picks up `@Style` metadata, calls
@@ -1359,6 +1565,7 @@ class Component extends HTMLElement {
 
     try {
       this._connected = true;
+      this._countAsConnected();
       this.dataset.component = tag;
 
       // If `Registry.evolve()` swapped the implementation for this tag after
@@ -1374,6 +1581,7 @@ class Component extends HTMLElement {
       if (typeof Symbol.metadata !== 'undefined') {
         const meta = (this.constructor as unknown as Record<symbol, unknown>)[Symbol.metadata] as Record<symbol, unknown> | undefined;
         const handlers = meta?.[SUBSCRIBE_HANDLERS] as SubscribeHandler[] | undefined;
+
         if (handlers) {
           for (const handler of handlers) {
             Component._activateSubscription(this, handler);
@@ -1385,12 +1593,18 @@ class Component extends HTMLElement {
 
       if (firstMount) {
         this._children = this.innerHTML.trim();
+        this._assignValuesBeforeUpgrade();
       }
+
+      // Attribute defaults that couldn't be written while the element was
+      // constructed (see writePendingAttributes()).
+      writePendingAttributes(this);
 
       // Pick up an HTML `<template id="...">` matching our tag on first mount
       // so consumers can author templates declaratively without touching JS.
       if (firstMount && ctor._template === undefined) {
         const tpl = document.querySelector(`template#${tag}`);
+
         if (tpl) {
           ctor._template = tpl.innerHTML;
         }
@@ -1404,6 +1618,7 @@ class Component extends HTMLElement {
       if (firstMount && typeof Symbol.metadata !== 'undefined' && !Object.hasOwn(ctor, '_styleMetaApplied')) {
         const meta = (ctor as any)[Symbol.metadata];
         const styleData = meta?.[STYLE_METADATA];
+
         if (styleData) {
           (ctor as unknown as { _styleMetaApplied: boolean })._styleMetaApplied = true;
           this.setStyle(styleData as Style | string, true);
@@ -1438,6 +1653,7 @@ class Component extends HTMLElement {
         for (const callback of this._readyCallbacks) {
           callback();
         }
+
         this._readyCallbacks = undefined;
       }
 
@@ -1479,6 +1695,7 @@ class Component extends HTMLElement {
     // leave the component unable to queue renders.
     this._connected = false;
     this._isReady = false;
+    this._stopCountingAsConnected();
 
     try {
       // Fire the lifecycle event before tearing anything down so listeners
@@ -1490,8 +1707,10 @@ class Component extends HTMLElement {
       if (typeof Symbol.metadata !== 'undefined') {
         const meta = (ctor as unknown as Record<symbol, unknown>)[Symbol.metadata] as Record<symbol, unknown> | undefined;
         const handlers = meta?.[SUBSCRIBE_HANDLERS] as SubscribeHandler[] | undefined;
+
         if (handlers) {
           const inst = this as unknown as Record<symbol, unknown>;
+
           for (const handler of handlers) {
             if (inst[handler.unsubKey]) {
               (inst[handler.unsubKey] as () => void)();
@@ -1548,32 +1767,49 @@ class Component extends HTMLElement {
     // prototype because the browser only consults prototype methods at
     // `define()` time — instance-level shadows would be silently ignored on
     // real `setAttribute()` calls.
-    if (typeof Symbol.metadata === 'undefined') return;
+    if (typeof Symbol.metadata === 'undefined') {
+      return;
+    }
+
     const ctor = this.constructor as typeof Component;
     const meta = (ctor as unknown as Record<symbol, unknown>)[Symbol.metadata] as Record<symbol, unknown> | undefined;
     const handlers = meta?.[ATTR_HANDLERS] as AttrHandler[] | undefined;
-    if (!handlers) return;
+
+    if (!handlers) {
+      return;
+    }
 
     const inst = this as unknown as Record<symbol, unknown>;
+
     for (const handler of handlers) {
-      if (handler.attrName !== property) continue;
+      if (handler.attrName !== property) {
+        continue;
+      }
+
       // Break the feedback loop: when our own setter reflects a value back
       // to the DOM attribute, the browser calls us here — the `settingKey`
       // flag lets us tell those re-entrant writes apart from user-driven
       // attribute changes and skip them.
-      if (inst[handler.settingKey]) continue;
+      if (inst[handler.settingKey]) {
+        continue;
+      }
 
       const parsedNew = newValue !== null ? parseAttributeValue(newValue) : undefined;
       const oldVal = inst[handler.valueKey];
-      if (handler.equals(oldVal, parsedNew)) continue;
+
+      if (handler.equals(oldVal, parsedNew)) {
+        continue;
+      }
 
       inst[handler.valueKey] = parsedNew;
 
       const watchMeta = meta?.[WATCH_HANDLERS] as Array<{ property: string; methodName: string }> | undefined;
+
       if (watchMeta) {
         for (const entry of watchMeta) {
           if (entry.property === handler.propertyKey) {
             const method = (this as unknown as Record<string, unknown>)[entry.methodName];
+
             if (typeof method === 'function') {
               (method as (n: unknown, o: unknown) => void).call(this, parsedNew, oldVal);
             }
@@ -1634,7 +1870,9 @@ class Component extends HTMLElement {
    * @internal
    */
   protected _listenerMetadata(): Array<{ event: string; methodName: string; options?: { target?: string; delegate?: string; capture?: boolean; passive?: boolean; once?: boolean } }> | undefined {
-    if (typeof Symbol.metadata === 'undefined') return undefined;
+    if (typeof Symbol.metadata === 'undefined') {
+      return undefined;
+    }
 
     const meta = ((this.constructor as any)[Symbol.metadata]) as Record<symbol, unknown> | undefined;
     return meta?.[LISTEN_HANDLERS] as Array<{ event: string; methodName: string; options?: { target?: string; delegate?: string; capture?: boolean; passive?: boolean; once?: boolean } }> | undefined;
@@ -1661,24 +1899,33 @@ class Component extends HTMLElement {
    */
   protected _bindListener(
     listener: { event: string; methodName: string; options?: { target?: string; delegate?: string; capture?: boolean; passive?: boolean; once?: boolean } },
-    index: number
+    index: number,
   ): boolean {
     const opts = listener.options;
 
     // A one-shot listener that already fired this connection must not be
     // re-armed when a later render refreshes the listener set.
-    if (opts?.once && this._consumedOnceListeners.has(index)) return false;
+    if (opts?.once && this._consumedOnceListeners.has(index)) {
+      return false;
+    }
 
     const method = (this as any)[listener.methodName];
-    if (typeof method !== 'function') return false;
+
+    if (typeof method !== 'function') {
+      return false;
+    }
 
     const dynamic = Component._isDynamicListenerTarget(opts?.target);
     const resolvedTarget = resolveListenerTarget(this, opts?.target, (s) => this.query(s));
-    if (!resolvedTarget) return false;
+
+    if (!resolvedTarget) {
+      return false;
+    }
 
     const boundHandler = method.bind(this) as EventListener;
 
     const eventOpts: AddEventListenerOptions = {};
+
     if (opts?.capture) {
       eventOpts.capture = true;
     }
@@ -1697,6 +1944,7 @@ class Component extends HTMLElement {
       // as consumed — after the first matching dispatch.
       const delegateSelector = opts.delegate;
       const shouldOnce = opts?.once;
+
       handler = ((event: Event) => {
         const match = (event.target as Element)?.closest(delegateSelector);
 
@@ -1704,7 +1952,7 @@ class Component extends HTMLElement {
           if (shouldOnce) {
             this._consumedOnceListeners.add(index);
             resolvedTarget.removeEventListener(listener.event, handler, eventOpts);
-            this._activeListeners = this._activeListeners.filter(l => l.handler !== handler);
+            this._activeListeners = this._activeListeners.filter((l) => l.handler !== handler);
           }
 
           boundHandler(event);
@@ -1716,9 +1964,10 @@ class Component extends HTMLElement {
       // accurate so a later re-render won't re-arm it.
       handler = ((event: Event) => {
         this._consumedOnceListeners.add(index);
-        this._activeListeners = this._activeListeners.filter(l => l.handler !== handler);
+        this._activeListeners = this._activeListeners.filter((l) => l.handler !== handler);
         boundHandler(event);
       }) as EventListener;
+
       eventOpts.once = true;
     } else {
       handler = boundHandler;
@@ -1739,7 +1988,10 @@ class Component extends HTMLElement {
    */
   protected _attachListeners(): void {
     const listeners = this._listenerMetadata();
-    if (!listeners) return;
+
+    if (!listeners) {
+      return;
+    }
 
     listeners.forEach((listener, index) => this._bindListener(listener, index));
   }
@@ -1766,7 +2018,10 @@ class Component extends HTMLElement {
     this._activeListeners = stable;
 
     const listeners = this._listenerMetadata();
-    if (!listeners) return;
+
+    if (!listeners) {
+      return;
+    }
 
     listeners.forEach((listener, index) => {
       if (Component._isDynamicListenerTarget(listener.options?.target)) {

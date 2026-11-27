@@ -1,85 +1,6 @@
-import { TemplateResult } from 'lit-html';
-import { CSSObject, DecoratorInstance, DecoratorEffect, ReactiveOptions } from './Types';
+import type { TemplateResult } from 'lit-html';
 
-/**
- * Invokes a callback and always returns a Promise, regardless of whether the
- * callback itself is sync or async. Lets hooks that may or may not be
- * declared `async` be awaited uniformly without branching at each call site.
- *
- * @internal
- */
-export function callAsync<T>(callable: (...args: any[]) => T, context: any, ...args: any[]): Promise<T> {
-  try {
-    const result = callable.apply(context, args);
-    return result instanceof Promise ? result : Promise.resolve(result);
-  } catch (e) {
-    return Promise.reject(e);
-  }
-}
-
-/**
- * Duck-types a value as a lit-html `TemplateResult` by looking for its
- * `_$litType$` brand. We avoid `instanceof` so the check survives across
- * realms and when multiple lit-html copies coexist in the same page.
- *
- * @internal
- */
-export function isTemplateResult(value: unknown): value is TemplateResult {
-  return (value !== null && typeof value === 'object' && '_$litType$' in (value as object));
-}
-
-/**
- * Flattens a nested `CSSObject` into a CSS string for injection at render
- * time. When `encapsulation` is a tag selector (light-DOM mode), selectors
- * are scoped under it — `:host` maps to the tag, `&`-prefixed rules nest
- * inline, at-rules pass through untouched, and everything else is prefixed.
- *
- * @internal
- */
-export function deserializeCSS(object: CSSObject, encapsulation: string = '', level: number = 0): string {
-  const keys = Object.keys(object);
-  let css = '';
-
-  for (const key of keys) {
-    const value = object[key];
-
-    if (typeof value === 'object' && value !== null) {
-      if (encapsulation && !key.startsWith('@')) {
-        if (key.startsWith('&')) {
-          css += `${key.replace(/&/g, encapsulation)} {\n`;
-        } else if (key === ':host') {
-          // In light DOM there is no shadow root, so `:host` is rewritten to
-          // the component's tag selector to preserve the same targeting.
-          css += `${encapsulation} {\n`;
-        } else {
-          css += `${encapsulation} ${key} {\n`;
-        }
-      } else {
-        css += `${key} {\n`;
-      }
-
-      const properties = Object.keys(value);
-      for (const property of properties) {
-        css += '\t'.repeat(level);
-        const propValue = value[property];
-
-        if (typeof propValue === 'object' && propValue !== null) {
-          const temp: CSSObject = {};
-          temp[property] = propValue;
-          css += deserializeCSS(temp, encapsulation, level + 1);
-        } else {
-          css += `\t${property}: ${propValue};\n`;
-        }
-      }
-      css += '}\n';
-    } else {
-      css += '\t'.repeat(level);
-      css += `\t${key}: ${value};\n`;
-    }
-  }
-
-  return css;
-}
+import type { CSSObject, DecoratorEffect, DecoratorInstance, ReactiveOptions } from './Types.js';
 
 /** Metadata slot: array of attribute names that `@Attribute` wants observed on the element. @internal */
 export const PROP_ATTRIBUTES: unique symbol = Symbol('pandora:propAttributes');
@@ -108,6 +29,97 @@ export const ATTR_HANDLERS: unique symbol = Symbol('pandora:attrHandlers');
 /** Metadata slot: per-field `@Subscribe` registrations that wire a store/observable into a property. @internal */
 export const SUBSCRIBE_HANDLERS: unique symbol = Symbol('pandora:subscribeHandlers');
 
+/** Instance slot: attribute writes that wait for the element to connect, keyed by attribute name. @internal */
+export const PENDING_ATTRIBUTE_WRITES: unique symbol = Symbol('pandora:pendingAttributeWrites');
+
+// Stable symbol registry for `reactive()`. Repeat calls on the same property
+// name must reuse the same hidden slot — otherwise reconnecting a field (for
+// example, after an evolve) would orphan the previous value behind a fresh
+// symbol and the getter would read `undefined`.
+const REACTIVE_KEYS = new Map<string, symbol>();
+
+/**
+ * Invokes a callback and always returns a Promise, regardless of whether the
+ * callback itself is sync or async. Lets hooks that may or may not be
+ * declared `async` be awaited uniformly without branching at each call site.
+ *
+ * @internal
+ */
+export const callAsync = <T>(callable: (...args: any[]) => T, context: any, ...args: any[]): Promise<T> => {
+  try {
+    const result = callable.apply(context, args);
+    return result instanceof Promise ? result : Promise.resolve(result);
+  } catch (e) {
+    return Promise.reject(e);
+  }
+};
+
+/**
+ * Duck-types a value as a lit-html `TemplateResult` by looking for its
+ * `_$litType$` brand. We avoid `instanceof` so the check survives across
+ * realms and when multiple lit-html copies coexist in the same page.
+ *
+ * @internal
+ */
+export const isTemplateResult = (value: unknown): value is TemplateResult => {
+  return (value !== null && typeof value === 'object' && '_$litType$' in (value as object));
+};
+
+/**
+ * Flattens a nested `CSSObject` into a CSS string for injection at render
+ * time. When `encapsulation` is a tag selector (light-DOM mode), selectors
+ * are scoped under it — `:host` maps to the tag, `&`-prefixed rules nest
+ * inline, at-rules pass through untouched, and everything else is prefixed.
+ *
+ * @internal
+ */
+export const deserializeCSS = (object: CSSObject, encapsulation: string = '', level: number = 0): string => {
+  const keys = Object.keys(object);
+  let css = '';
+
+  for (const key of keys) {
+    const value = object[key];
+
+    if (typeof value === 'object' && value !== null) {
+      if (encapsulation && !key.startsWith('@')) {
+        if (key.startsWith('&')) {
+          css += `${key.replace(/&/g, encapsulation)} {\n`;
+        } else if (key === ':host') {
+          // In light DOM there is no shadow root, so `:host` is rewritten to
+          // the component's tag selector to preserve the same targeting.
+          css += `${encapsulation} {\n`;
+        } else {
+          css += `${encapsulation} ${key} {\n`;
+        }
+      } else {
+        css += `${key} {\n`;
+      }
+
+      const properties = Object.keys(value);
+
+      for (const property of properties) {
+        css += '\t'.repeat(level);
+        const propValue = value[property];
+
+        if (typeof propValue === 'object' && propValue !== null) {
+          const temp: CSSObject = {};
+          temp[property] = propValue;
+          css += deserializeCSS(temp, encapsulation, level + 1);
+        } else {
+          css += `\t${property}: ${propValue};\n`;
+        }
+      }
+
+      css += '}\n';
+    } else {
+      css += '\t'.repeat(level);
+      css += `\t${key}: ${value};\n`;
+    }
+  }
+
+  return css;
+};
+
 /**
  * Register a per-instance effect to replay on hot swaps.
  *
@@ -135,14 +147,14 @@ export const SUBSCRIBE_HANDLERS: unique symbol = Symbol('pandora:subscribeHandle
  *   });
  * }
  */
-export function addDecoratorEffect(meta: Record<symbol, unknown>, effect: DecoratorEffect): void {
+export const addDecoratorEffect = (meta: Record<symbol, unknown>, effect: DecoratorEffect): void => {
   if (!Object.hasOwn(meta, DECORATOR_EFFECTS)) {
     const inherited = meta[DECORATOR_EFFECTS] as DecoratorEffect[] | undefined;
     meta[DECORATOR_EFFECTS] = inherited ? [...inherited] : [];
   }
 
   (meta[DECORATOR_EFFECTS] as DecoratorEffect[]).push(effect);
-}
+};
 
 /**
  * Register a teardown function for a reactive binding on a component instance.
@@ -169,12 +181,63 @@ export function addDecoratorEffect(meta: Record<symbol, unknown>, effect: Decora
  *   addTeardown(instance, () => observer.disconnect());
  * }
  */
-export function addTeardown(instance: DecoratorInstance, teardown: () => void): void {
+export const addTeardown = (instance: DecoratorInstance, teardown: () => void): void => {
   if (!instance[DECORATOR_TEARDOWNS]) {
     instance[DECORATOR_TEARDOWNS] = [];
   }
+
   (instance[DECORATOR_TEARDOWNS] as (() => void)[]).push(teardown);
-}
+};
+
+/**
+ * Writes the attributes an element couldn't have while it was constructed.
+ * `document.createElement()` throws when a new element already has
+ * attributes, so `@Attribute` and `@Property({ attribute })` defaults wait
+ * for `connectedCallback`, which calls this before the first render.
+ *
+ * @internal
+ */
+export const writePendingAttributes = (instance: object): void => {
+  const slots = instance as Record<symbol, unknown>;
+  const pending = slots[PENDING_ATTRIBUTE_WRITES] as Map<string, () => void> | undefined;
+
+  if (pending === undefined) {
+    return;
+  }
+
+  delete slots[PENDING_ATTRIBUTE_WRITES];
+
+  for (const write of pending.values()) {
+    write();
+  }
+};
+
+/**
+ * The names of a component class's reactive fields: the ones declared with
+ * `@State`, `@Property` or `@Attribute`, inherited ones included. Fields made
+ * reactive at runtime with `reactive()` aren't listed, since they belong to
+ * an instance, not to the class.
+ *
+ * Use it to check a class against a contract (does it declare `value`?),
+ * to build tooling, or to warn about a name before an instance exists.
+ *
+ * @param componentClass - A component class, decorated or not.
+ * @returns A new set of field names; empty when the class declares none.
+ *
+ * @example
+ * class Counter extends Component {
+ *   @State() count = 0;
+ *   @Attribute() step = 1;
+ * }
+ *
+ * reactiveFields(Counter); // Set { 'count', 'step' }
+ */
+export const reactiveFields = (componentClass: abstract new (...args: any[]) => unknown): Set<string> => {
+  const metadata = (componentClass as unknown as Record<symbol, Record<symbol, unknown> | undefined>)[Symbol.metadata];
+  const fields = metadata?.[REACTIVE_FIELDS] as Set<string> | undefined;
+
+  return new Set(fields ?? []);
+};
 
 /**
  * One reactive write recorded while a `batch()` is open.
@@ -198,14 +261,14 @@ export interface BatchedChange {
  *
  * @internal
  */
-export function recordBatchedChange(instance: object, change: BatchedChange): boolean {
+export const recordBatchedChange = (instance: object, change: BatchedChange): boolean => {
   const component = instance as { _batching?: boolean; _batchedChanges?: BatchedChange[] };
 
   if (!component._batching || !component._batchedChanges) {
     return false;
   }
 
-  const existing = component._batchedChanges.find(recorded => recorded.property === change.property);
+  const existing = component._batchedChanges.find((recorded) => recorded.property === change.property);
 
   if (existing) {
     existing.newValue = change.newValue;
@@ -218,13 +281,7 @@ export function recordBatchedChange(instance: object, change: BatchedChange): bo
   }
 
   return true;
-}
-
-// Stable symbol registry for `reactive()`. Repeat calls on the same property
-// name must reuse the same hidden slot — otherwise reconnecting a field (for
-// example, after an evolve) would orphan the previous value behind a fresh
-// symbol and the getter would read `undefined`.
-const reactiveKeys = new Map<string, symbol>();
+};
 
 /**
  * Returns the hidden-slot symbol used to back a reactive field named
@@ -234,14 +291,16 @@ const reactiveKeys = new Map<string, symbol>();
  *
  * @internal
  */
-function getReactiveKey(propertyKey: string): symbol {
-  let key = reactiveKeys.get(propertyKey);
+const getReactiveKey = (propertyKey: string): symbol => {
+  let key = REACTIVE_KEYS.get(propertyKey);
+
   if (!key) {
     key = Symbol(`__pandora_reactive_${propertyKey}`);
-    reactiveKeys.set(propertyKey, key);
+    REACTIVE_KEYS.set(propertyKey, key);
   }
+
   return key;
-}
+};
 
 /**
  * Make a plain field on a component instance reactive at runtime.
@@ -269,11 +328,11 @@ function getReactiveKey(propertyKey: string): symbol {
  *   }
  * }
  */
-export function reactive(
+export const reactive = (
   instance: DecoratorInstance,
   propertyKey: string,
-  options: ReactiveOptions = {}
-): void {
+  options: ReactiveOptions = {},
+): void => {
   const valueKey = getReactiveKey(propertyKey);
   const equals = options.equals ?? ((a: unknown, b: unknown) => a === b);
   const shouldRender = options.render !== false;
@@ -299,7 +358,11 @@ export function reactive(
     },
     set(newVal: unknown) {
       const oldVal = instance[valueKey];
-      if (equals(oldVal, newVal)) return;
+
+      if (equals(oldVal, newVal)) {
+        return;
+      }
+
       instance[valueKey] = newVal;
 
       if (options.onChange) {
@@ -313,10 +376,12 @@ export function reactive(
       if (typeof Symbol.metadata !== 'undefined') {
         const meta = ((instance.constructor as any)[Symbol.metadata]) as Record<symbol, unknown> | undefined;
         const entries = meta?.[WATCH_HANDLERS] as Array<{ property: string; methodName: string }> | undefined;
+
         if (entries) {
           for (const entry of entries) {
             if (entry.property === propertyKey) {
               const method = (instance as any)[entry.methodName];
+
               if (typeof method === 'function') {
                 method.call(instance, newVal, oldVal);
               }
@@ -334,9 +399,9 @@ export function reactive(
       }
     },
     enumerable: true,
-    configurable: true
+    configurable: true,
   });
-}
+};
 
 /**
  * Coerces a raw attribute string into its JavaScript value: `null` becomes
@@ -346,7 +411,7 @@ export function reactive(
  *
  * @internal
  */
-export function parseAttributeValue(value: string | null): unknown {
+export const parseAttributeValue = (value: string | null): unknown => {
   if (value === null) {
     return undefined;
   }
@@ -370,7 +435,7 @@ export function parseAttributeValue(value: string | null): unknown {
   }
 
   return value;
-}
+};
 
 /**
  * Resolves the `target` option of `@Listen` to an actual `EventTarget`. The
@@ -382,11 +447,11 @@ export function parseAttributeValue(value: string | null): unknown {
  *
  * @internal
  */
-export function resolveListenerTarget(
+export const resolveListenerTarget = (
   host: HTMLElement,
   targetOption?: string,
-  query?: (selector: string) => Element | null
-): EventTarget | null {
+  query?: (selector: string) => Element | null,
+): EventTarget | null => {
   if (targetOption === 'window') {
     return window;
   }
@@ -400,4 +465,4 @@ export function resolveListenerTarget(
   }
 
   return host;
-}
+};

@@ -1,9 +1,20 @@
 /// <reference types="./../dist/types/index.d.ts" />
 import {
-  Component, ShadowComponent, Registry,
-  Register, State, Attribute, Subscribe, Watch, Query, QueryAll,
-  Listen, Emitter, Style,
-  html, nothing
+  Attribute,
+  Component,
+  Emitter,
+  html,
+  Listen,
+  nothing,
+  Query,
+  QueryAll,
+  Register,
+  Registry,
+  ShadowComponent,
+  State,
+  Style,
+  Subscribe,
+  Watch,
 } from './../dist/pandora.js';
 
 // ==========================================
@@ -92,13 +103,13 @@ class TestThemed extends Component {
 @Register('test-styled')
 @Style({
   ':host': { display: 'block', padding: '16px' },
-  h3: { color: 'blue' }
+  h3: { color: 'blue' },
 })
 class TestStyled extends Component {
-  @Attribute() title = 'Styled';
+  @Attribute() heading = 'Styled';
 
   render() {
-    return html`<h3>${this.title}</h3>`;
+    return html`<h3>${this.heading}</h3>`;
   }
 }
 

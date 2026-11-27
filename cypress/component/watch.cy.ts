@@ -5,7 +5,7 @@
  * @Watch on one method to observe several fields, and reacting to DOM
  * attribute changes that flow through @Attribute.
  */
-import { Component, Register, State, Attribute, Watch, html } from '../../src/index';
+import { Attribute, Component, html, Register, State, Watch } from '../../src/index';
 import { uniqueTag } from '../support/component';
 
 describe('@Watch decorator', () => {
@@ -28,9 +28,11 @@ describe('@Watch decorator', () => {
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       ($el[0] as any).count = 10;
     });
+
     cy.wait(10).then(() => {
       expect(log).to.deep.equal([{ newVal: 10, oldVal: 0 }]);
     });
@@ -61,9 +63,11 @@ describe('@Watch decorator', () => {
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       ($el[0] as any).count = 7;
     });
+
     cy.wait(10).then(() => {
       expect(logA).to.deep.equal([7]);
       expect(logB).to.deep.equal([7]);
@@ -91,10 +95,12 @@ describe('@Watch decorator', () => {
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       ($el[0] as any).a = 1;
       ($el[0] as any).b = 2;
     });
+
     cy.wait(10).then(() => {
       expect(log).to.have.length(2);
       expect(log[0]).to.deep.equal({ newVal: 1, oldVal: 0 });
@@ -121,11 +127,13 @@ describe('@Watch decorator', () => {
     }
 
     cy.mount(tag);
+
     // setAttribute triggers attributeChangedCallback on the prototype, which
     // routes through the @Watch handler with the real before/after values.
     cy.get(tag).then(($el) => {
       $el[0].setAttribute('label', 'changed');
     });
+
     cy.wait(10).then(() => {
       expect(log).to.deep.equal([{ newVal: 'changed', oldVal: 'init' }]);
     });

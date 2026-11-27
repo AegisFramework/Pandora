@@ -4,7 +4,7 @@
  * work in both light-DOM Components and ShadowComponents, and that misses
  * surface cleanly as null rather than throwing.
  */
-import { Component, ShadowComponent, Register, Query, QueryAll, html } from '../../src/index';
+import { Component, html, Query, QueryAll, Register, ShadowComponent } from '../../src/index';
 import { uniqueTag } from '../support/component';
 
 describe('@Query / @QueryAll decorators', () => {
@@ -21,6 +21,7 @@ describe('@Query / @QueryAll decorators', () => {
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       const comp = $el[0] as any;
       expect(comp.item).to.not.be.null;
@@ -41,6 +42,7 @@ describe('@Query / @QueryAll decorators', () => {
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       const comp = $el[0] as any;
       expect(comp.items.length).to.equal(3);
@@ -60,6 +62,7 @@ describe('@Query / @QueryAll decorators', () => {
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       const comp = $el[0] as any;
       expect(comp.item).to.not.be.null;
@@ -80,6 +83,7 @@ describe('@Query / @QueryAll decorators', () => {
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       const comp = $el[0] as any;
       expect(comp.item).to.be.null;

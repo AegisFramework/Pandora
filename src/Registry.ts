@@ -1,8 +1,17 @@
-import Component from './Component';
-import { DECORATOR_EFFECTS, DECORATOR_TEARDOWNS } from './Util';
+import Component from './Component.js';
+import { DECORATOR_EFFECTS, DECORATOR_TEARDOWNS } from './Util.js';
 
 /** Tracks the last implementation class applied to an instance, to skip no-op reapplication. */
 const APPLIED_IMPL: unique symbol = Symbol('pandora:appliedImpl');
+
+/** The key every copy of Pandora registers under on `globalThis`. */
+const COPY_KEY = Symbol.for('@aegis-framework/pandora');
+
+/** Replaced with the package version when the bundles are built. */
+declare const __PANDORA_VERSION__: string | undefined;
+
+/** The version of Pandora that's running, such as `'0.7.0'` (`'development'` when it runs from source). */
+export const VERSION: string = typeof __PANDORA_VERSION__ === 'string' ? __PANDORA_VERSION__ : 'development';
 
 type ComponentClass = typeof Component & {
   tag: string;
@@ -86,7 +95,7 @@ class Registry {
   private static lazyLoadPromises: Partial<Record<string, Promise<void>>> = {};
 
   private static middleware: Record<MiddlewareType, Set<Middleware>> = {
-    render: new Set()
+    render: new Set(),
   };
 
   /** Flipped true on the first `_init()` call so subsequent entry points skip re-wiring Component hooks. @internal */
@@ -100,7 +109,10 @@ class Registry {
    * @internal
    */
   private static _init(): void {
-    if (this._initialized) return;
+    if (this._initialized) {
+      return;
+    }
+
     this._initialized = true;
 
     Component._onMount = (component, tag) => this._notifyMount(component, tag);
@@ -110,17 +122,26 @@ class Registry {
     Component._hasMiddleware = (type) => this._hasMiddleware(type as MiddlewareType);
     Component._subscribe = (key, cb) => this.subscribe(key, cb);
     Component._getGlobalState = (key) => this.getState(key);
+
     Component._applyCurrentImplementation = (instance, tag) => {
       // If evolve() has swapped in a different class since this instance was
       // constructed, re-apply it so the instance behaves like the new version.
       // We track the last-applied class on the instance to skip no-ops when
       // the implementation hasn't moved since we last touched it.
       const current = this.implementations[tag];
-      if (!current) return;
+
+      if (!current) {
+        return;
+      }
+
       const inst = instance as unknown as Record<symbol, unknown>;
       const last = inst[APPLIED_IMPL] as ComponentClass | undefined;
       const base = last ?? (instance.constructor as ComponentClass);
-      if (current === base) return;
+
+      if (current === base) {
+        return;
+      }
+
       this._applyImplementation(instance, current, false);
     };
   }
@@ -216,9 +237,15 @@ class Registry {
     (instance as unknown as Record<symbol, unknown>)[APPLIED_IMPL] = source;
 
     for (const method of protoMethods) {
-      if (method === 'constructor') continue;
+      if (method === 'constructor') {
+        continue;
+      }
+
       const descriptor = Object.getOwnPropertyDescriptor(proto, method);
-      if (!descriptor) continue;
+
+      if (!descriptor) {
+        continue;
+      }
 
       if (typeof descriptor.value === 'function') {
         inst[method] = descriptor.value.bind(instance);
@@ -241,6 +268,7 @@ class Registry {
     try {
       const registeredClass = customElements.get(instance.localName) ?? (instance.constructor as ComponentClass) ?? source;
       const temp = Reflect.construct(source, [], registeredClass) as unknown as Record<string, unknown>;
+
       for (const key of Object.keys(temp)) {
         if (!(key in inst) || inst[key] === undefined) {
           inst[key] = temp[key];
@@ -259,6 +287,7 @@ class Registry {
     // the new class's definitions instead of the stale originals.
     if (typeof Symbol.metadata !== 'undefined') {
       const sourceMeta = (source as any)[Symbol.metadata];
+
       if (sourceMeta) {
         const registeredClass = instance.constructor;
         (registeredClass as any)[Symbol.metadata] = sourceMeta;
@@ -271,6 +300,7 @@ class Registry {
     if (typeof Symbol.metadata !== 'undefined') {
       const meta = (source as any)[Symbol.metadata];
       const effects = meta?.[DECORATOR_EFFECTS] as ((inst: Component) => void)[] | undefined;
+
       if (effects?.length) {
         const teardowns = inst[DECORATOR_TEARDOWNS as unknown as string] as (() => void)[] | undefined;
 
@@ -342,6 +372,7 @@ class Registry {
     // natural connect, and we want future alias instances to pick up the
     // swap too.
     const aliasTags: string[] = [];
+
     for (const [aliasTag, originalTag] of Object.entries(this.aliases)) {
       if (originalTag === tag) {
         aliasTags.push(aliasTag);
@@ -356,6 +387,7 @@ class Registry {
       // get the swap too. We gate on isReady because forceRender() against
       // a half-constructed instance would double up its initial render.
       const tagsToUpdate = [tag, ...aliasTags];
+
       for (const updateTag of tagsToUpdate) {
         document.querySelectorAll(updateTag).forEach((instance) => {
           if (instance instanceof Component && (instance as Component).isReady) {
@@ -388,7 +420,9 @@ class Registry {
    * });
    */
   static instances(tag: string): NodeListOf<Element>;
+
   static instances(tag: string, callback: (instance: Element) => void): void;
+
   static instances(tag: string, callback?: (instance: Element) => void): NodeListOf<Element> | void {
     if (typeof this.components[tag] === 'undefined') {
       throw new Error(`[Pandora] No component with tag <${tag}> has been registered.`);
@@ -438,12 +472,17 @@ class Registry {
     // attribute on their own, so we only need to manually set an attribute
     // for plain fields that don't have a reactive setter to do it for us.
     for (const [key, value] of Object.entries(props)) {
-      if (value === undefined || value === null) continue;
+      if (value === undefined || value === null) {
+        continue;
+      }
 
       (element as any)[key] = value;
 
       const hasReactiveSetter = Object.getOwnPropertyDescriptor(element, key)?.set !== undefined;
-      if (hasReactiveSetter) continue;
+
+      if (hasReactiveSetter) {
+        continue;
+      }
 
       if (typeof value === 'boolean') {
         if (value) {
@@ -793,7 +832,9 @@ class Registry {
    * // [{ tag: 'my-button', ... }, { tag: 'theme-toggle', ... }]
    */
   static stats(tag: string): ComponentStats;
+
   static stats(): ComponentStats[];
+
   static stats(tag?: string): ComponentStats | ComponentStats[] {
     if (tag) {
       if (!this.has(tag)) {
@@ -804,7 +845,7 @@ class Registry {
         tag,
         instanceCount: document.querySelectorAll(tag).length,
         isRegistered: this.components[tag]?._registered ?? false,
-        isLazy: tag in this.lazyLoaders
+        isLazy: tag in this.lazyLoaders,
       };
     }
 
@@ -812,7 +853,7 @@ class Registry {
       tag: tag,
       instanceCount: document.querySelectorAll(tag).length,
       isRegistered: this.components[tag]?._registered ?? false,
-      isLazy: tag in this.lazyLoaders
+      isLazy: tag in this.lazyLoaders,
     }));
   }
 
@@ -875,6 +916,7 @@ class Registry {
    */
   static _notifyMount(component: Component, tag: string): void {
     this.log(`Mounted: <${tag}>`);
+
     this.mountCallbacks.forEach((callback) => {
       try {
         callback(component, tag);
@@ -893,6 +935,7 @@ class Registry {
    */
   static _notifyUnmount(component: Component, tag: string): void {
     this.log(`Unmounted: <${tag}>`);
+
     this.unmountCallbacks.forEach((callback) => {
       try {
         callback(component, tag);
@@ -1093,6 +1136,7 @@ class Registry {
         await registry._loadLazyComponent(tag);
 
         const RealComponent = registry.getImplementation(tag);
+
         if (RealComponent && RealComponent !== LazyComponent) {
           Registry._applyImplementation(this, RealComponent, false);
           this._lazyLoaded = true;
@@ -1266,5 +1310,61 @@ class Registry {
 // works even if it's the very first Registry-adjacent call the user
 // makes, without needing to prime _init() some other way.
 Component._registryRegister = (tag, component) => Registry.register(tag, component as ComponentClass);
+
+/** What the first copy of Pandora leaves on `globalThis`. */
+export interface RegisteredCopy {
+  version: string;
+  registry: unknown;
+}
+
+/**
+ * Registers this copy of Pandora on `scope`, and reports a different copy
+ * that's already there.
+ *
+ * Everything a component connects to lives in one module: the Registry's
+ * tags, global state, middleware and lifecycle hooks. When a page ends up
+ * with two copies of Pandora (two installed versions, the browser bundle
+ * next to a bundled build, or one import resolved to another file), each
+ * copy keeps its own, so nothing fails loudly: a component registered with
+ * one is unknown to the other, `@Subscribe` never hears the other's state,
+ * and a tag both define throws. Re-importing the same module never
+ * evaluates it again, so only a real second copy reports. It logs an error
+ * instead of throwing, because the page may still work.
+ *
+ * @param registry - The Registry of the copy being evaluated.
+ * @param version - That copy's version.
+ * @param scope - Where copies register; tests pass their own object.
+ * @returns `true` when this is the only copy, `false` when another one was found.
+ *
+ * @internal
+ */
+export const registerCopy = (registry: unknown, version: string, scope: object = globalThis): boolean => {
+  const copies = scope as Record<symbol, RegisteredCopy | undefined>;
+  const existing = copies[COPY_KEY];
+
+  if (existing === undefined || existing === null) {
+    copies[COPY_KEY] = { version, registry };
+    return true;
+  }
+
+  if (existing.registry === registry) {
+    return true;
+  }
+
+  const versions = existing.version === version
+    ? `both are version ${version}`
+    : `the first is version ${existing.version}, this one is version ${version}`;
+
+  console.error(
+    `[Pandora] Two copies of @aegis-framework/pandora are loaded (${versions}). Each copy has its own Registry, so `
+    + 'components, global state and middleware registered with one are unknown to the other, and a tag both define throws. '
+    + 'To fix it, install a single copy (run `npm ls @aegis-framework/pandora` and dedupe it), import Pandora only by its '
+    + 'package name, and don\'t load the browser bundle (pandora.browser.js) on a page that also bundles the package.',
+  );
+
+  return false;
+};
+
+registerCopy(Registry, VERSION);
 
 export default Registry;

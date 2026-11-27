@@ -2,7 +2,14 @@
   "extends": "../tsconfig.json",
   "compilerOptions": {
     "rootDir": "..",
-    "types": ["cypress"]
+    "types": [
+      "cypress"
+    ],
+    "module": "ESNext",
+    "moduleResolution": "bundler"
   },
-  "include": ["./**/*.ts", "../src/**/*.ts"]
+  "include": [
+    "./**/*.ts",
+    "../src/**/*.ts"
+  ]
 }

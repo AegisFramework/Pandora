@@ -6,9 +6,11 @@ describe('Demo Page', () => {
 
   it('counter increments on click', () => {
     cy.visit('test/index.html');
+
     cy.get('counter-component .count').first().then(($count) => {
       const initial = parseInt($count.text());
       cy.get('counter-component .increment').first().click();
+
       cy.get('counter-component .count').first().should(($el) => {
         expect(parseInt($el.text())).to.be.greaterThan(initial);
       });

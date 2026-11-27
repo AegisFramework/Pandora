@@ -1,5 +1,5 @@
-import { defineConfig, type Plugin } from 'vite';
 import { transform } from 'esbuild';
+import { defineConfig, type Plugin } from 'vite';
 
 /**
  * Vite 8 transforms TypeScript with Oxc, which can only lower legacy
@@ -8,7 +8,7 @@ import { transform } from 'esbuild';
  * TypeScript files first, so decorators are lowered (with `context.metadata`
  * support) before Vite's own transform sees them.
  */
-function lowerStandardDecorators(): Plugin {
+const lowerStandardDecorators = (): Plugin => {
   return {
     name: 'lower-standard-decorators',
     enforce: 'pre',
@@ -35,7 +35,7 @@ function lowerStandardDecorators(): Plugin {
       return { code: result.code, map: result.map };
     },
   };
-}
+};
 
 export default defineConfig({
   plugins: [lowerStandardDecorators()],

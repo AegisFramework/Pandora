@@ -5,7 +5,7 @@
  * Each test uses `uniqueTag` to register a fresh custom element and avoid
  * collisions across specs.
  */
-import { Component, Register, State, Watch, html } from '../../src/index';
+import { Component, html, Register, State, Watch } from '../../src/index';
 import { uniqueTag } from '../support/component';
 
 describe('@State decorator', () => {
@@ -15,6 +15,7 @@ describe('@State decorator', () => {
     @Register(tag)
     class TestComp extends Component {
       @State() count = 0;
+
       render() {
         return html`<span class="count">${this.count}</span>`;
       }
@@ -30,15 +31,18 @@ describe('@State decorator', () => {
     @Register(tag)
     class TestComp extends Component {
       @State() count = 0;
+
       render() {
         return html`<span class="count">${this.count}</span>`;
       }
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       ($el[0] as any).count = 5;
     });
+
     cy.wait(50);
     cy.get(`${tag} .count`).should('have.text', '5');
   });
@@ -51,6 +55,7 @@ describe('@State decorator', () => {
       @State() a = 0;
       @State() b = 0;
       renderCount = 0;
+
       render() {
         this.renderCount++;
         return html`<span class="a">${this.a}</span><span class="b">${this.b}</span>`;
@@ -58,13 +63,16 @@ describe('@State decorator', () => {
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       const comp = $el[0] as any;
       comp.renderCount = 0;
       comp.a = 1;
       comp.b = 2;
     });
+
     cy.wait(50);
+
     cy.get(tag).then(($el) => {
       const comp = $el[0] as any;
       expect(comp.renderCount).to.equal(1);
@@ -78,6 +86,7 @@ describe('@State decorator', () => {
     class TestComp extends Component {
       @State({ render: false }) silent = 0;
       renderCount = 0;
+
       render() {
         this.renderCount++;
         return html`<span class="silent">${this.silent}</span>`;
@@ -85,12 +94,15 @@ describe('@State decorator', () => {
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       const comp = $el[0] as any;
       comp.renderCount = 0;
       comp.silent = 42;
     });
+
     cy.wait(50);
+
     cy.get(tag).then(($el) => {
       const comp = $el[0] as any;
       expect(comp.renderCount).to.equal(0);
@@ -117,9 +129,11 @@ describe('@State decorator', () => {
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       ($el[0] as any).silent = 99;
     });
+
     cy.wait(10).then(() => {
       expect(watched).to.deep.equal([99]);
     });
@@ -132,6 +146,7 @@ describe('@State decorator', () => {
     class TestComp extends Component {
       @State() count = 5;
       renderCount = 0;
+
       render() {
         this.renderCount++;
         return html`<span class="count">${this.count}</span>`;
@@ -139,12 +154,15 @@ describe('@State decorator', () => {
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       const comp = $el[0] as any;
       comp.renderCount = 0;
       comp.count = 5;
     });
+
     cy.wait(50);
+
     cy.get(tag).then(($el) => {
       const comp = $el[0] as any;
       expect(comp.renderCount).to.equal(0);

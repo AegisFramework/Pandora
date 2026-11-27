@@ -99,6 +99,8 @@ export default defineConfig({
 
 No build step at all? See [Browser Usage](#browser-usage) and [Non-Decorator Usage](#non-decorator-usage).
 
+If a decorator does get compiled the legacy way, Pandora stops at once with `[Pandora] @State was called as a legacy decorator`, naming the setting to change, instead of failing later in a way that doesn't say why.
+
 ## Quick Start
 
 The simplest component you can build: a prop that auto-renders on change.
@@ -273,14 +275,14 @@ For inputs that hold complex values (objects, arrays, functions), use `@Property
 ```typescript
 @Register('data-table')
 class DataTable extends Component {
-  @Attribute() title = '';
+  @Attribute() heading = '';
   @Property() columns: string[] = [];
   @Property() rows: Record<string, unknown>[] = [];
   @Property() onRowClick?: (row: Record<string, unknown>) => void;
 
   render() {
     return html`
-      <h2>${this.title}</h2>
+      <h2>${this.heading}</h2>
       <table>
         <thead><tr>${this.columns.map(c => html`<th>${c}</th>`)}</tr></thead>
         <tbody>
@@ -531,11 +533,11 @@ Class decorator. Declaratively applies styles at component definition time. Acce
   '.body': { marginTop: '8px' }
 })
 class MyCard extends Component {
-  @Attribute() title = '';
+  @Attribute() heading = '';
 
   render() {
     return html`
-      <h3>${this.title}</h3>
+      <h3>${this.heading}</h3>
       <div class="body">${this.slotContent}</div>
     `;
   }
@@ -598,6 +600,7 @@ Initial classes are applied on `connectedCallback`, and subsequent updates react
 | `batch(fn)` | `(() => void) => void` | Group state changes; `@Watch`/`didChange` deferred until batch completes, one render queued |
 | `ready(callback)` | `(() => void) => void` | Call after component is mounted. Fires immediately (via microtask) if already mounted. |
 | `static template` | `string \| ((self) => TemplateValue)` | External template; setting it auto-re-renders mounted instances |
+| `static keepFocusAndScroll` | `boolean` (default `false`) | String renders give focus and scroll positions back to the new elements. See [Focus and Scroll in String Renders](#focus-and-scroll-in-string-renders) |
 
 ### Styles
 
@@ -629,6 +632,28 @@ For `ShadowComponent`, `query` and `queryAll` search within the shadow root.
 |-------------------|-------------|
 | `static register()` | Manual registration (equivalent to `@Register`) |
 | `static tag` | Tag name (auto-derived from class name, or set by `@Register`) |
+
+### Instances
+
+| Method | Signature | Description |
+|--------|-----------|-------------|
+| `static connectedInstances()` | `() => ReadonlySet<Instance>` | The instances of exactly this class that are in the document, in the order they connected, including ones inside shadow roots. Live: copy it before iterating if you add or remove components |
+
+```typescript
+@Register('toast-message')
+class ToastMessage extends Component {
+  dismiss() {
+    this.remove();
+  }
+}
+
+// Close every toast on the page, without searching the DOM.
+for (const toast of [...ToastMessage.connectedInstances()]) {
+  toast.dismiss();
+}
+```
+
+`Registry.instances(tag)` still searches the document, so it doesn't see instances inside shadow roots.
 
 ## Lifecycle
 
@@ -700,7 +725,7 @@ A generic change observer that fires whenever any `@State`, `@Attribute`, `@Prop
 class AuditForm extends Component {
   @State() name = '';
   @State() email = '';
-  @Attribute() role = 'user';
+  @Attribute() access = 'user';
 
   didChange(property: string, oldValue: unknown, newValue: unknown, source?: string) {
     console.log(`[${source}:${property}] ${oldValue} -> ${newValue}`);
@@ -982,6 +1007,34 @@ document.body.appendChild(table);
 
 If you use `@Attribute()` (the default, attribute-backed one) with an object or array value, the property still works reactively, but the value won't reflect to a DOM attribute. Reach for `@Property()` instead -- the intent is clearer and there's nothing to be surprised by later.
 
+## Elements Created Early or From Code
+
+**Values set before the element is defined are kept.** The parser can create `<user-card>` before the script that defines it has run, and code may set properties on it in the meantime (`card.user = { name: 'Ada' }`). Once the class is defined, Pandora assigns those values again, through your reactive fields and setters, before the first render:
+
+```typescript
+const card = document.querySelector('user-card');
+card.user = { name: 'Ada' };  // before UserCard is defined
+
+@Register('user-card')
+class UserCard extends Component {
+  @Property() user = { name: 'Guest' };
+
+  render() {
+    return html`<p>${this.user.name}</p>`;  // renders "Ada"
+  }
+}
+```
+
+A value that can't be assigned again (a getter without a setter) is reported on the console.
+
+**Attribute defaults wait for the element to connect.** A new element must not have attributes while `document.createElement()` or `new` constructs it, so the defaults of `@Attribute` and `@Property({ attribute })` fields are written to their attributes when the element connects, before the first render. An attribute you set in the meantime wins:
+
+```typescript
+const badge = document.createElement('status-badge');  // fine, even with @Attribute() level = 1
+badge.setAttribute('level', '3');
+document.body.append(badge);  // level stays "3"
+```
+
 ## ShadowComponent
 
 `ShadowComponent` extends `Component` with an open shadow root. The API is identical -- every decorator works the same way. The differences:
@@ -1146,6 +1199,8 @@ Registry.debug = true;  // enables [Pandora] console logs for all lifecycle even
 Registry.log('custom message', { extra: 'data' }); // only logs when debug is true
 ```
 
+`VERSION` tells you which Pandora is running (`import { VERSION } from '@aegis-framework/pandora'`, or `Pandora.VERSION` with the browser bundle).
+
 ## Global State
 
 The Registry ships a simple key-value state system for sharing data across components. Inside a component, the main way to consume global state is `@Subscribe`. The methods below are for setting and observing state from outside components.
@@ -1235,12 +1290,13 @@ Pandora exposes its reactive primitives as a public API, so you can build your o
 ### Public Extension API
 
 ```typescript
-import { reactive, addDecoratorEffect, addTeardown } from '@aegis-framework/pandora';
+import { reactive, reactiveFields, addDecoratorEffect, addTeardown } from '@aegis-framework/pandora';
 ```
 
 | Export | Purpose |
 |--------|---------|
 | `reactive(instance, propertyKey, options?)` | Make a field reactive: installs getter/setter, auto-renders on change, fires `onChange` callback |
+| `reactiveFields(componentClass)` | The names of a class's `@State`, `@Property` and `@Attribute` fields, inherited ones included, as a new `Set`. Useful to check a class against a contract before any instance exists |
 | `addDecoratorEffect(metadata, effectFn)` | Register a function to replay when `Registry.evolve()` or `Registry.lazy()` upgrades a live instance |
 | `addTeardown(instance, cleanupFn)` | Register a cleanup function that runs before decorator effects are replayed (unsubscribe, remove listeners, etc.) |
 
@@ -1254,6 +1310,7 @@ import { Util } from '@aegis-framework/pandora';
 // Available symbols:
 Util.PROP_ATTRIBUTES    // string[] of observed attribute names
 Util.WATCH_HANDLERS     // @Watch registrations: { property, methodName }[]
+Util.REACTIVE_FIELDS    // Set of @State / @Property / @Attribute field names (or call reactiveFields())
 Util.LISTEN_HANDLERS    // @Listen registrations: { event, methodName, options }[]
 Util.STYLE_METADATA     // @Style CSS data (object or string)
 Util.DECORATOR_EFFECTS  // effect functions for evolve/lazy replay
@@ -1329,7 +1386,7 @@ Components can override `didChange(property, oldValue, newValue, source?)` as a 
 class TrackedComponent extends Component {
   @State() count = 0;
   @State() name = '';
-  @Attribute() title = '';
+  @Attribute() heading = '';
   @Property() open = false;
 
   didChange(property: string, oldValue: unknown, newValue: unknown, source?: string) {
@@ -1652,6 +1709,32 @@ async render() {
 }
 ```
 
+### Focus and Scroll in String Renders
+
+A `render()` that returns a string replaces every element inside the component, so the browser forgets which element had focus and how far each list was scrolled: typing in a field or scrolling a list jumps back after every render. Set `static keepFocusAndScroll = true` and Pandora notes them before each string render and gives them back to the new elements:
+
+- the focused element gets its focus back (and a text field its selection), but only when the render took it: a render never takes focus from elsewhere on the page;
+- every element that had been scrolled is scrolled back to the same place.
+
+It finds each new element by its `data-key` attribute, then its `id`, then its position among its parent's children. Give elements whose order can change a `data-key`:
+
+```typescript
+@Register('choice-list')
+class ChoiceList extends Component {
+  static override keepFocusAndScroll = true;
+
+  @State() choices: string[] = [];
+
+  render() {
+    return this.choices.map((choice) => `<button data-key="${choice}">${choice}</button>`).join('');
+  }
+}
+```
+
+lit-html renders update the elements they already have, so they keep focus and scroll on their own.
+
+It's off by default because a component that already moves focus itself after a render (in `didRender()`) expects the render to have taken it.
+
 ### Static Template
 
 Set a template on the class directly -- handy for external templates or programmatic overrides. Every mounted instance re-renders automatically when the template changes:
@@ -1804,6 +1887,19 @@ Decorators aren't available in no-build browser usage. Use `Registry.register()`
 
 The bundle is self-contained (lit-html included) and defines a single global, `window.Pandora`. From a module, `import '@aegis-framework/pandora/browser'` sets up the same global.
 
+## Troubleshooting
+
+Pandora reports common mistakes on the console, prefixed with `[Pandora]`:
+
+| Message | What it means | What to do |
+|---------|---------------|------------|
+| `@State was called as a legacy decorator` | Your compiler uses TypeScript's legacy decorators | Remove `experimentalDecorators` from `tsconfig.json`; with Babel, use `@babel/plugin-proposal-decorators` with `{ version: "2023-11" }`. See [Setup](#setup) |
+| `Card: @Property() title has the name of the element's own title property` | The field replaces a property every element has (`title`, `hidden`, `id`, `ariaLabel`, `remove`…), so the browser's own behavior for it stops working | Rename the field (`heading` instead of `title`) |
+| `<my-list>'s render() returned a number` | `render()` returned something that isn't a string, a template, `nothing` or `undefined` | Return a string or an `` html`` `` template; put arrays inside a template: `` html`${items}` `` |
+| `<user-card> was given user before it was defined, and the value couldn't be kept` | A value set before the class was defined has nowhere to go (a getter without a setter) | Add a setter, or set the value after the element is defined |
+| `@Watch('count') … is not reactive` | The watched field isn't declared with a reactive decorator | Add `@State`, `@Attribute`, `@Property` or `@Subscribe` to it |
+| `Two copies of @aegis-framework/pandora are loaded` | The page runs two Pandoras, each with its own Registry, so components and state registered with one are unknown to the other | Install a single copy (`npm ls @aegis-framework/pandora`, then dedupe), import Pandora only by its package name, and don't load the browser bundle on a page that also bundles the package |
+
 ## Migration Guide
 
 Migrating from pre-0.6 Pandora to the new decorator-first API:
@@ -1812,8 +1908,8 @@ Migrating from pre-0.6 Pandora to the new decorator-first API:
 |-------------------|-------------|
 | `this.state = { count: 0 }` | `@State() count = 0` |
 | `this.setState({ count: 1 })` | `this.count = 1` |
-| `this.props = { title: '' }` | `@Attribute() title = ''` |
-| `this.setProps({ title: 'Hi' })` | `this.title = 'Hi'` |
+| `this.props = { heading: '' }` | `@Attribute() heading = ''` |
+| `this.setProps({ heading: 'Hi' })` | `this.heading = 'Hi'` |
 | `onStateUpdate() { this.forceRender(); }` | Automatic -- `@State` fields queue renders on change |
 | `onPropsUpdate() { this.forceRender(); }` | Automatic -- `@Attribute` fields queue renders on change |
 | `willUpdate()` / `didUpdate()` | `@Watch('field')` or `didChange()` |
@@ -1833,6 +1929,10 @@ Migrating from pre-0.6 Pandora to the new decorator-first API:
 - **No more state / props bags.** Each piece of state is its own decorated class field, which gives you TypeScript types for free and makes the intent of each field explicit.
 - **`forceRender()` is the escape hatch now, not the norm.** You only need it when you're working with plain (non-decorated) fields, or when you need an immediate synchronous render.
 - **Lifecycle hooks are simpler.** The old update lifecycle (`willUpdate`, `update`, `didUpdate`, `onStateUpdate`, `onPropsUpdate`, `updateCallback`) is entirely replaced by `@Watch` and `didChange`.
+
+## Contributing
+
+Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to set up the project, run the tests and check a change.
 
 ## License
 

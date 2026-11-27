@@ -4,7 +4,7 @@
  * scheduling, @Watch dispatch, didChange callback, onChange hook, and custom
  * equality for no-op detection.
  */
-import { Component, Register, Watch, html, reactive } from '../../src/index';
+import { Component, html, reactive, Register, Watch } from '../../src/index';
 import { uniqueTag } from '../support/component';
 
 describe('reactive() primitive', () => {
@@ -31,6 +31,7 @@ describe('reactive() primitive', () => {
     cy.get(tag).then(($el) => {
       ($el[0] as any).count = 4;
     });
+
     cy.get(`${tag} .count`).should('have.text', '4');
   });
 
@@ -58,13 +59,16 @@ describe('reactive() primitive', () => {
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       const comp = $el[0] as any;
+
       comp.batch(() => {
         comp.value = 'b';
         log.push('inside');
         comp.value = 'c';
       });
+
       expect(log).to.deep.equal(['inside', 'watch:a->c']);
     });
   });
@@ -73,6 +77,7 @@ describe('reactive() primitive', () => {
     const tag = uniqueTag('reactive');
     const warnings: string[] = [];
     const originalWarn = console.warn;
+
     console.warn = (...args: unknown[]) => {
       warnings.push(args.map(String).join(' '));
     };
@@ -95,9 +100,10 @@ describe('reactive() primitive', () => {
     }
 
     cy.mount(tag);
+
     cy.wait(10).then(() => {
       console.warn = originalWarn;
-      expect(warnings.filter(warning => warning.includes('@Watch'))).to.deep.equal([]);
+      expect(warnings.filter((warning) => warning.includes('@Watch'))).to.deep.equal([]);
     });
   });
 
@@ -123,6 +129,7 @@ describe('reactive() primitive', () => {
     cy.get(tag).then(($el) => {
       ($el[0] as any).value = 'world';
     });
+
     cy.wait(50);
     cy.get(`${tag} .val`).should('have.text', 'world');
   });
@@ -147,12 +154,15 @@ describe('reactive() primitive', () => {
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       const comp = $el[0] as any;
       comp.renderCount = 0;
       comp.value = 'changed';
     });
+
     cy.wait(50);
+
     cy.get(tag).then(($el) => {
       const comp = $el[0] as any;
       expect(comp.renderCount).to.equal(0);
@@ -183,9 +193,11 @@ describe('reactive() primitive', () => {
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       ($el[0] as any).value = 'updated';
     });
+
     cy.wait(50).then(() => {
       expect(watched).to.deep.equal(['updated']);
     });
@@ -213,9 +225,11 @@ describe('reactive() primitive', () => {
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       ($el[0] as any).value = 'b';
     });
+
     cy.wait(50).then(() => {
       expect(changes).to.have.length(1);
       expect(changes[0]).to.deep.equal({ prop: 'value', oldVal: 'a', newVal: 'b' });
@@ -235,7 +249,7 @@ describe('reactive() primitive', () => {
           initialValue: 'x',
           onChange: (newVal, oldVal) => {
             calls.push({ newVal, oldVal });
-          }
+          },
         });
       }
 
@@ -245,9 +259,11 @@ describe('reactive() primitive', () => {
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       ($el[0] as any).value = 'y';
     });
+
     cy.wait(50).then(() => {
       expect(calls).to.have.length(1);
       expect(calls[0]).to.deep.equal({ newVal: 'y', oldVal: 'x' });
@@ -267,7 +283,7 @@ describe('reactive() primitive', () => {
           initialValue: { x: 1 },
           equals: (a: unknown, b: unknown) => {
             return JSON.stringify(a) === JSON.stringify(b);
-          }
+          },
         });
         this.renderCount = 0;
       }
@@ -279,14 +295,18 @@ describe('reactive() primitive', () => {
     }
 
     cy.mount(tag);
+
     cy.get(tag).then(($el) => {
       const comp = $el[0] as any;
       comp.renderCount = 0;
+
       // Assigning a fresh object with identical shape — the custom equals
       // treats this as no change, so no render should be scheduled.
       comp.data = { x: 1 };
     });
+
     cy.wait(50);
+
     cy.get(tag).then(($el) => {
       expect(($el[0] as any).renderCount).to.equal(0);
     });

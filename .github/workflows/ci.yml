@@ -1,0 +1,30 @@
+# Lints, type-checks, builds and tests every push and pull request.
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - run: bun install --frozen-lockfile
+
+      # Bun doesn't run dependencies' install scripts, which download Cypress.
+      - run: bunx cypress install
+
+      # Lint, type checks, bundles, declarations, then publint and arethetypeswrong.
+      - run: bun run build
+
+      - run: bun run test --browser chrome
+
+      - run: bun run test:e2e --browser chrome
