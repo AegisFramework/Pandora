@@ -6,6 +6,7 @@ import {
   ATTR_HANDLERS,
   callAsync,
   deserializeCSS,
+  findDelegateMatch,
   isTemplateResult,
   LISTEN_HANDLERS,
   parseAttributeValue,
@@ -1941,12 +1942,14 @@ class Component extends HTMLElement {
       // `once` option would fire on the first event to bubble through,
       // regardless of whether it matched the delegate selector. We want
       // "once it actually matches," so we retire the listener — and record it
-      // as consumed — after the first matching dispatch.
+      // as consumed — after the first matching dispatch. The method gets the
+      // matched element as its second argument; findDelegateMatch() looks no
+      // further than the element the listener is on.
       const delegateSelector = opts.delegate;
       const shouldOnce = opts?.once;
 
       handler = ((event: Event) => {
-        const match = (event.target as Element)?.closest(delegateSelector);
+        const match = findDelegateMatch(event, delegateSelector, this);
 
         if (match) {
           if (shouldOnce) {
@@ -1955,7 +1958,7 @@ class Component extends HTMLElement {
             this._activeListeners = this._activeListeners.filter((l) => l.handler !== handler);
           }
 
-          boundHandler(event);
+          (boundHandler as (event: Event, matched: Element) => void)(event, match);
         }
       }) as EventListener;
     } else if (opts?.once) {

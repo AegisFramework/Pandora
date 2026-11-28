@@ -472,6 +472,12 @@ class ModalDialog extends Component {
   onSaveClick(e: Event) {
     this.save();
   }
+
+  // The element that matched comes second
+  @Listen('click', { delegate: '[data-remove]' })
+  onRemove(e: MouseEvent, button: HTMLButtonElement) {
+    this.remove(button.dataset.remove);
+  }
 }
 ```
 
@@ -480,12 +486,16 @@ class ModalDialog extends Component {
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `target` | `'self' \| 'window' \| 'document' \| string` | `'self'` | Where to attach the listener. A CSS selector string queries within the component. |
-| `delegate` | `string` | -- | CSS selector for event delegation. The handler only fires when `event.target.closest(delegate)` matches. |
+| `delegate` | `string` | -- | CSS selector for event delegation. The handler only fires for an event that comes from an element matching it, and gets that element as its second argument. |
 | `capture` | `boolean` | `false` | Use capture phase |
 | `passive` | `boolean` | `false` | Mark as passive |
 | `once` | `boolean` | `false` | Remove after first fire |
 
-**Event delegation:** With `delegate` set, the listener attaches to the component (or `target`), but the handler only fires when the event originates from a descendant matching the selector. This is the same delegation pattern you'd recognize from jQuery, Backbone, and most UI frameworks -- handy for dynamic children without re-attaching listeners every render.
+**Event delegation:** With `delegate` set, the listener attaches to the component (or `target`), but the handler only fires when the event originates from an element matching the selector. This is the same delegation pattern you'd recognize from jQuery, Backbone, and most UI frameworks -- handy for dynamic children without re-attaching listeners every render.
+
+- **The matched element comes second.** The handler gets `(event, matched)`, where `matched` is the element that fit the selector: the button, not the icon inside it that was clicked.
+- **The search stops at the listening element.** It runs from where the event started up to the element the listener is on: the component, or the `target` element. That element may match itself, as with `closest()`, but nothing above it does, so a component placed inside a matching element doesn't fire for every event. With `target: 'document'` or `'window'`, the whole document is in range.
+- **Shadow roots:** a listener on a `ShadowComponent` searches its own shadow root and the children slotted into it. It doesn't look inside another component's shadow root. Events that don't cross a shadow boundary (`change`, `submit` and other events that aren't `composed`) never reach the host, so listen for those with a `target` inside the shadow root.
 
 ### @Emitter(eventName)
 

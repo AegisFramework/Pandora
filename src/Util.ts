@@ -466,3 +466,67 @@ export const resolveListenerTarget = (
 
   return host;
 };
+
+/**
+ * Whether an event's path entry is an element (and not a text node, shadow
+ * root, document or window). Checked by node type so elements from another
+ * realm count too.
+ */
+const isElement = (target: EventTarget): target is Element => {
+  return (target as Node).nodeType === 1;
+};
+
+/**
+ * Finds the element a delegated `@Listen` handler answers for: the first
+ * element on the event's path that matches `selector`, from where the event
+ * started up to and including the element the listener is attached to.
+ *
+ * - **It stops at the listening element.** An ancestor of the component (or
+ *   of a `target` element) never matches, even when it fits the selector.
+ *   The listening element itself may match, as with `closest()`.
+ * - **It sees the component's own shadow root.** A listener on a component's
+ *   host looks inside that component's shadow root, where `event.target`
+ *   alone would only show the host.
+ * - **It doesn't reach into other shadow roots.** Elements inside a nested
+ *   component's shadow root belong to that component and are skipped;
+ *   children slotted into a shadow root still count.
+ *
+ * @param event - The event being dispatched, read while it's in flight.
+ * @param selector - The `delegate` selector.
+ * @param host - The component whose listener this is.
+ * @returns The matching element, or `null` when nothing in range matches.
+ *
+ * @internal
+ */
+export const findDelegateMatch = (event: Event, selector: string, host: Element): Element | null => {
+  const boundary = event.currentTarget;
+
+  if (boundary === null) {
+    return null;
+  }
+
+  // The trees whose elements belong to this listener: the one the listening
+  // element lives in (the document's, for window and document listeners) and,
+  // for a listener on the host, the component's own shadow root.
+  const listeningTree = typeof (boundary as Node).getRootNode === 'function'
+    ? (boundary as Node).getRootNode()
+    : (host.ownerDocument ?? document);
+
+  const ownTrees = new Set<Node>([listeningTree]);
+
+  if (boundary === host && host.shadowRoot) {
+    ownTrees.add(host.shadowRoot);
+  }
+
+  for (const entry of event.composedPath()) {
+    if (isElement(entry) && ownTrees.has(entry.getRootNode()) && entry.matches(selector)) {
+      return entry;
+    }
+
+    if (entry === boundary) {
+      break;
+    }
+  }
+
+  return null;
+};

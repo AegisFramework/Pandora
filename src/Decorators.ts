@@ -1283,7 +1283,13 @@ export interface ListenOptions {
   /** Where to attach: the host (`'self'`, the default), `'window'`, `'document'`, or a CSS selector inside the component. */
   target?: 'self' | 'window' | 'document' | (string & {});
 
-  /** Only fire when the event comes from a descendant matching this selector. */
+  /**
+   * Only fire when the event comes from an element matching this selector,
+   * which the method then gets as its second argument. The search runs from
+   * where the event started up to the element the listener is on (the
+   * component, or its `target`), including it: an ancestor outside never
+   * matches. A listener on a shadow component's host searches its shadow root.
+   */
   delegate?: string;
 
   /** Listen during the capture phase. */
@@ -1305,6 +1311,9 @@ export interface ListenOptions {
  * bubble up from a child matching a selector; `capture`, `passive`, and `once`
  * forward to the underlying `addEventListener` call.
  *
+ * The method gets the event. With `delegate`, it also gets the element that
+ * matched the selector, as its second argument.
+ *
  * @param event - The event name to listen for (e.g. `'click'`, `'keydown'`).
  * @param options - Optional `{ target, delegate, capture, passive, once }`.
  *
@@ -1320,6 +1329,15 @@ export interface ListenOptions {
  *
  *   render() {
  *     return html`<button>Pressed ${this.pressed} times</button>`;
+ *   }
+ * }
+ *
+ * @example
+ * @Register('todo-list')
+ * class TodoList extends Component {
+ *   @Listen('click', { delegate: '[data-remove]' })
+ *   remove(event: MouseEvent, button: HTMLButtonElement) {
+ *     this.items = this.items.filter((item) => item.id !== button.dataset.remove);
  *   }
  * }
  */

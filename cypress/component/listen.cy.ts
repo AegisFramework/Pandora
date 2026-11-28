@@ -2,9 +2,10 @@
  * Tests for @Listen — the decorator that binds a method as a DOM event
  * listener on the Component (or a descendant selected by `target`). Covers
  * host-bound listeners, `{ once: true }`, shadow-root selector targets,
- * survival across rerenders that replace the selector target, and the
+ * survival across rerenders that replace the selector target, the
  * container-component case where render() is inherited and children come
- * from pre-existing markup.
+ * from pre-existing markup, and delegation: the matched element, the search
+ * stopping at the listening element, and shadow roots.
  */
 import { Component, html, Listen, Register, ShadowComponent, State } from '../../src/index';
 import { uniqueTag } from '../support/component';
@@ -211,6 +212,313 @@ describe('@Listen decorator', () => {
 
       // The click on the button reaches the host, the target and the delegate once each.
       expect([...calls].sort()).to.deep.equal(['button', 'host', 'target', 'window']);
+    });
+  });
+
+  describe('delegation', () => {
+    const root = (): HTMLElement => document.querySelector<HTMLElement>('[data-cy-root]')!;
+
+    it('passes the element that matched the delegate selector', () => {
+      const tag = uniqueTag('listen-delegate');
+      const picked: string[] = [];
+
+      @Register(tag)
+      class Picker extends Component {
+        @Listen('click', { delegate: 'button' })
+        onPick(_event: MouseEvent, button: HTMLButtonElement) {
+          picked.push(button.dataset.id!);
+        }
+
+        render() {
+          return html`<button data-id="first"><span class="label">First</span></button>`;
+        }
+      }
+
+      cy.mount(tag);
+      cy.get(`${tag} .label`).click();
+
+      cy.then(() => {
+        expect(picked).to.deep.equal(['first']);
+      });
+    });
+
+    it('never matches an element outside the component', () => {
+      const tag = uniqueTag('listen-delegate');
+      let calls = 0;
+
+      @Register(tag)
+      class Inner extends Component {
+        @Listen('click', { delegate: '.card' })
+        onCard() {
+          calls++;
+        }
+
+        render() {
+          return html`<span class="label">inside</span>`;
+        }
+      }
+
+      cy.then(() => {
+        root().innerHTML = `<section class="card"><${tag}></${tag}></section>`;
+      });
+
+      cy.get(tag).should(($element) => {
+        expect(($element[0] as Inner).isReady).to.equal(true);
+      });
+
+      cy.get(`${tag} .label`).click();
+
+      cy.then(() => {
+        expect(calls).to.equal(0);
+      });
+    });
+
+    it('lets the component itself match, as closest() does', () => {
+      const tag = uniqueTag('listen-delegate');
+      const matched: Element[] = [];
+
+      @Register(tag)
+      class Host extends Component {
+        @Listen('click', { delegate: '[data-action]' })
+        onAction(_event: Event, element: Element) {
+          matched.push(element);
+        }
+
+        render() {
+          return html`<span class="label">inside</span>`;
+        }
+      }
+
+      cy.then(() => {
+        root().innerHTML = `<div data-action="outer"><${tag} data-action="self"></${tag}></div>`;
+      });
+
+      cy.get(tag).should(($element) => {
+        expect(($element[0] as Host).isReady).to.equal(true);
+      });
+
+      cy.get(`${tag} .label`).click();
+
+      cy.then(() => {
+        expect(matched).to.have.length(1);
+        expect((matched[0] as HTMLElement).dataset.action).to.equal('self');
+      });
+    });
+
+    it('matches inside a ShadowComponent root', () => {
+      const tag = uniqueTag('listen-delegate-shadow');
+      const picked: string[] = [];
+
+      @Register(tag)
+      class ShadowPicker extends ShadowComponent {
+        @Listen('click', { delegate: 'button' })
+        onPick(_event: MouseEvent, button: HTMLButtonElement) {
+          picked.push(button.dataset.id!);
+        }
+
+        render() {
+          return html`<button data-id="shadowed"><span class="label">Go</span></button>`;
+        }
+      }
+
+      cy.mount(tag);
+
+      cy.get(tag).then(($element) => {
+        ($element[0] as ShadowPicker).shadowRoot!.querySelector<HTMLElement>('.label')!.click();
+      });
+
+      cy.then(() => {
+        expect(picked).to.deep.equal(['shadowed']);
+      });
+    });
+
+    it('matches children slotted into a ShadowComponent', () => {
+      const tag = uniqueTag('listen-delegate-shadow');
+      const picked: string[] = [];
+
+      @Register(tag)
+      class Slotted extends ShadowComponent {
+        @Listen('click', { delegate: 'button' })
+        onPick(_event: MouseEvent, button: HTMLButtonElement) {
+          picked.push(button.dataset.id!);
+        }
+
+        render() {
+          return html`<div class="frame"><slot></slot></div>`;
+        }
+      }
+
+      cy.then(() => {
+        root().innerHTML = `<${tag}><button data-id="slotted">Slotted</button></${tag}>`;
+      });
+
+      cy.get(tag).should(($element) => {
+        expect(($element[0] as Slotted).isReady).to.equal(true);
+      });
+
+      cy.get(`${tag} button`).click();
+
+      cy.then(() => {
+        expect(picked).to.deep.equal(['slotted']);
+      });
+    });
+
+    it('catches events that stay inside a shadow root with a target there', () => {
+      const tag = uniqueTag('listen-delegate-shadow');
+      const changed: string[] = [];
+
+      @Register(tag)
+      class Form extends ShadowComponent {
+        @Listen('change', { target: '.fields', delegate: 'select' })
+        onChange(_event: Event, select: HTMLSelectElement) {
+          changed.push(select.name);
+        }
+
+        render() {
+          return html`<div class="fields"><select name="size"><option>S</option><option>M</option></select></div>`;
+        }
+      }
+
+      cy.mount(tag);
+
+      cy.get(tag).then(($element) => {
+        const select = ($element[0] as Form).shadowRoot!.querySelector('select')!;
+
+        // A change event isn't composed, so it never reaches the host.
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+
+      cy.then(() => {
+        expect(changed).to.deep.equal(['size']);
+      });
+    });
+
+    it("doesn't reach into another component's shadow root", () => {
+      const outerTag = uniqueTag('listen-delegate-outer');
+      const innerTag = uniqueTag('listen-delegate-inner');
+      let outerCalls = 0;
+
+      @Register(innerTag)
+      class Nested extends ShadowComponent {
+        render() {
+          return html`<button class="own">Own</button>`;
+        }
+      }
+
+      @Register(outerTag)
+      class Outer extends Component {
+        @Listen('click', { delegate: 'button' })
+        onButton() {
+          outerCalls++;
+        }
+
+        render() {
+          return `<${innerTag}></${innerTag}>`;
+        }
+      }
+
+      cy.mount(outerTag);
+
+      cy.get(innerTag).should(($element) => {
+        expect(($element[0] as Nested).isReady).to.equal(true);
+      });
+
+      cy.get(innerTag).then(($element) => {
+        ($element[0] as Nested).shadowRoot!.querySelector<HTMLElement>('.own')!.click();
+      });
+
+      cy.get(outerTag).then(($element) => {
+        expect(($element[0] as Outer).isReady).to.equal(true);
+        expect(outerCalls).to.equal(0);
+      });
+    });
+
+    it('fires a delegated once listener on the first matching event only', () => {
+      const tag = uniqueTag('listen-delegate');
+      let calls = 0;
+
+      @Register(tag)
+      class Once extends Component {
+        @Listen('click', { delegate: '.go', once: true })
+        onGo() {
+          calls++;
+        }
+
+        render() {
+          return html`<span class="other">other</span><button class="go">go</button>`;
+        }
+      }
+
+      cy.mount(tag);
+      cy.get(`${tag} .other`).click();
+
+      cy.then(() => {
+        expect(calls).to.equal(0);
+      });
+
+      cy.get(`${tag} .go`).click();
+      cy.get(`${tag} .go`).click();
+
+      cy.get(tag).then(($element) => {
+        expect(($element[0] as Once).isReady).to.equal(true);
+        expect(calls).to.equal(1);
+      });
+    });
+
+    it('searches the whole document for a document-level listener', () => {
+      const tag = uniqueTag('listen-delegate');
+      const closed: string[] = [];
+
+      @Register(tag)
+      class Closer extends Component {
+        @Listen('click', { target: 'document', delegate: '[data-close]' })
+        onClose(_event: Event, trigger: HTMLElement) {
+          closed.push(trigger.dataset.close!);
+        }
+
+        render() {
+          return html`<span>closer</span>`;
+        }
+      }
+
+      cy.then(() => {
+        root().innerHTML = `<${tag}></${tag}><button data-close="elsewhere"><span class="label">Close</span></button>`;
+      });
+
+      cy.get(tag).should(($element) => {
+        expect(($element[0] as Closer).isReady).to.equal(true);
+      });
+
+      cy.get('[data-close] .label').click();
+
+      cy.then(() => {
+        expect(closed).to.deep.equal(['elsewhere']);
+      });
+    });
+
+    it('stays inside a selector target', () => {
+      const tag = uniqueTag('listen-delegate');
+      const picked: string[] = [];
+
+      @Register(tag)
+      class Lists extends Component {
+        @Listen('click', { target: '.list', delegate: '[data-id]' })
+        onItem(_event: Event, item: HTMLElement) {
+          picked.push(item.dataset.id!);
+        }
+
+        render() {
+          return html`<div data-id="wrapper"><ul class="list"><li data-id="item">Item</li><li class="plain">Plain</li></ul></div>`;
+        }
+      }
+
+      cy.mount(tag);
+      cy.get(`${tag} .plain`).click();
+      cy.get(`${tag} [data-id="item"]`).click();
+
+      cy.then(() => {
+        expect(picked).to.deep.equal(['item']);
+      });
     });
   });
 });
