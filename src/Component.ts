@@ -131,11 +131,40 @@ class Component extends HTMLElement {
   /**
    * Remembers whether this instance has ever been mounted. We flip it on
    * after `didMount` so `isFirstMount` stays `true` for the duration of that
-   * hook and only becomes `false` on later reconnects.
+   * hook and only becomes `false` on later reconnects (or as soon as one
+   * begins, when it comes while `didMount` still runs).
    *
    * @internal
    */
   protected _hasBeenMounted: boolean;
+
+  /**
+   * Whether `didMount()` has been called. A connection runs `didMount()`
+   * until then and `didReconnect()` afterwards, so one that begins while an
+   * earlier connection's `didMount()` still runs doesn't run it again.
+   *
+   * @internal
+   */
+  protected _didMountStarted: boolean;
+
+  /**
+   * Whether the element has been connected before. Its first connection
+   * takes the markup the page wrote inside it (`slotContent`); a later one
+   * can't, because a first connection that ended before its mount finished
+   * may have rendered over that markup already.
+   *
+   * @internal
+   */
+  protected _hasBeenConnected: boolean;
+
+  /**
+   * Bumps when the element connects and when it disconnects, so a
+   * connection still mounting after an `await` can tell that the element
+   * left the page (and maybe came back) meanwhile, and stop.
+   *
+   * @internal
+   */
+  protected _connectionId: number;
 
   /**
    * Gates decorator-driven re-renders so that field initializer assignments
@@ -533,6 +562,9 @@ class Component extends HTMLElement {
     this._connected = false;
     this._isReady = false;
     this._hasBeenMounted = false;
+    this._didMountStarted = false;
+    this._hasBeenConnected = false;
+    this._connectionId = 0;
     this._initRenderDone = false;
     this._renderId = 0;
     this._renderQueued = false;
@@ -665,10 +697,12 @@ class Component extends HTMLElement {
    * this getter is handy when you need a synchronous check — for example
    * inside a parent component that wants to talk to a freshly inserted
    * child. It drops back to `false` as soon as the element is removed, and
-   * turns `true` again once a reconnect finishes.
+   * turns `true` again once a reconnect finishes. An element removed before
+   * its mount finished doesn't become ready while it's off the page: the
+   * next connection that finishes makes it ready.
    *
    * @returns `true` after `didMount()` (or `didReconnect()`) and the render
-   * before it have run.
+   * before it have run, on the connection the element is in now.
    *
    * @example
    * if (avatar.isReady) {
@@ -689,7 +723,14 @@ class Component extends HTMLElement {
    * re-attached, or moved in the DOM). Use it to separate first-time setup
    * from re-connect behavior inside lifecycle hooks.
    *
-   * @returns `true` until the first mount completes.
+   * An element removed before its first mount reached `didMount()` is still
+   * on its first mount when it comes back: that connection runs
+   * `didMount()`. One moved while `didMount()` still runs comes back as a
+   * reconnection: `isFirstMount` is `false` from then on, and that
+   * connection runs `didReconnect()`.
+   *
+   * @returns `true` until the first mount completes, or until the element
+   * connects again while its `didMount()` still runs.
    *
    * @example
    * async didMount() {
@@ -925,6 +966,154 @@ class Component extends HTMLElement {
   }
 
   /**
+   * Applies the markup of a string render. Override it to show the markup
+   * yourself, for example by updating the elements already on the page
+   * instead of replacing them, and return `true`: Pandora then leaves the
+   * DOM to you. Return nothing (or `false`) and Pandora applies it as usual,
+   * replacing the component's content with it.
+   *
+   * Pandora calls it on every render whose result is a string, after the
+   * render middleware (`Registry.use('render', ...)`) has shaped it. What
+   * comes after the markup is applied runs either way: the focus and scroll
+   * positions come back (with `keepFocusAndScroll`), `@Listen` bindings
+   * aimed at elements inside the component are attached again, and
+   * `didRender()` runs. lit-html templates don't come here: they update the
+   * elements they drew already.
+   *
+   * The markup is trimmed, and an empty string asks for empty content. A
+   * component that applies the markup itself also does what Pandora would
+   * do with it: put `slotContent` where the markup has a `<slot>` (or after
+   * it), and write to the shadow root in a `ShadowComponent`. When the
+   * previous render was an `` html`` `` template, Pandora has emptied the
+   * content before this runs.
+   *
+   * @param markup - What `render()` returned, after the render middleware.
+   * @returns `true` when the component applied the markup itself.
+   *
+   * @example
+   * class ScoreBoard extends Component {
+   *   @State() score = 0;
+   *
+   *   render() {
+   *     return `<output class="score">${this.score}</output>`;
+   *   }
+   *
+   *   // Update the number in the element on the page, so a screen reader
+   *   // following it isn't handed a new element on every point.
+   *   protected override applyRender(markup: string): boolean {
+   *     const output = this.query('.score');
+   *
+   *     if (output === null) {
+   *       return false;
+   *     }
+   *
+   *     output.textContent = String(this.score);
+   *     return true;
+   *   }
+   * }
+   */
+  protected applyRender(markup: string): boolean | void {
+    // Default: Pandora applies the markup (see _applyStringRender()).
+  }
+
+  /**
+   * Whether the element keeps its children when it comes back to the page.
+   *
+   * Pandora renders an element again on each connection after the first
+   * (moving an element is removing it and connecting it again), to show what
+   * changed while it was away. A string render replaces every child with
+   * fresh markup, so what the children held beyond that markup is lost:
+   * elements the component added by hand, text typed into a field, a scroll
+   * position, a video that was playing. Return `true` and that render
+   * doesn't happen: `render()` isn't called and the children stay as they
+   * are. Pandora still attaches the `@Listen` bindings and runs
+   * `didRender()`, then `didReconnect()`, where the component can show what
+   * changed while it was away.
+   *
+   * Pandora asks on each reconnection, after `willMount()`. Every other
+   * render is applied as usual: the first connection's, one a state change
+   * queues and a `forceRender()`, even during `didReconnect()`.
+   *
+   * @returns `true` to keep the children; `false` (the default) to render.
+   *
+   * @example
+   * class ChatLog extends Component {
+   *   render() {
+   *     return '<ol class="chat-log__messages"></ol>';
+   *   }
+   *
+   *   addMessage(text: string) {
+   *     const item = document.createElement('li');
+   *     item.textContent = text;
+   *     this.query('.chat-log__messages')?.append(item);
+   *   }
+   *
+   *   // The messages were added by hand: a move keeps them, as long as
+   *   // the list is still there.
+   *   protected override keepChildrenOnReconnect(): boolean {
+   *     return this.query('.chat-log__messages') !== null;
+   *   }
+   * }
+   */
+  protected keepChildrenOnReconnect(): boolean {
+    return false;
+  }
+
+  /**
+   * Forgets what the component's renders drew, so the next render draws
+   * everything anew.
+   *
+   * It empties the content (the shadow root in a `ShadowComponent`) and
+   * lit-html's record of what it drew there. An `` html`` `` render updates
+   * the elements it drew in place and leaves alone what other code added
+   * among them; call this when the component should start over instead, for
+   * example when it comes back to the page to show something else. The
+   * next string render starts over too: `applyRender()` finds nothing to
+   * update, and Pandora writes the markup, with `slotContent`.
+   *
+   * `@Listen` bindings aimed at elements inside the component (a `target`
+   * selector) come off the removed elements at once, and the next render
+   * attaches them to the new ones; those on the host, `window` or
+   * `document` stay.
+   *
+   * It doesn't render: the next render does, whatever runs it. Called in
+   * `willMount()`, it starts that connection's render over. Pandora still
+   * asks `keepChildrenOnReconnect()` afterwards, so one that looks for an
+   * element of the content (as it should) finds it gone and lets the render
+   * run; one that always returns `true` would keep the empty content. A
+   * component whose `render()` returns nothing has nothing to draw again
+   * and stays empty.
+   *
+   * @example
+   * class GameStage extends Component {
+   *   gameEndedWhileAway = false;
+   *
+   *   render() {
+   *     return html`<div class="stage">${this.scene}</div>`;
+   *   }
+   *
+   *   // Back on the page after its game ended: what the story added to the
+   *   // stage belongs to that game, so the stage is drawn anew.
+   *   async willMount() {
+   *     if (!this.isFirstMount && this.gameEndedWhileAway) {
+   *       this.resetRender();
+   *     }
+   *   }
+   * }
+   */
+  protected resetRender(): void {
+    this._resetRenderRoot();
+    this._lastRenderType = undefined;
+    this._scrolledElements.clear();
+
+    // The elements selector-targeted @Listen bindings were on are gone: take
+    // the bindings off them now, as no render may come for a while. The next
+    // render attaches them to the new elements (once), and the host, window
+    // and document bindings stay.
+    this._detachDynamicListeners();
+  }
+
+  /**
    * Applies a lit-html template result to the host. We clear and stamp the
    * `data-lit-rendered` marker on first use so pre-existing children don't
    * interfere with lit's reconciliation, then delegate to `litRender`.
@@ -993,7 +1182,8 @@ class Component extends HTMLElement {
 
   /**
    * Runs a single render cycle: resolves the template, applies middleware,
-   * writes to the DOM, and re-attaches `@Listen` handlers. Bumps `_renderId`
+   * writes to the DOM (a string through `applyRender()` first), and
+   * re-attaches `@Listen` handlers. Bumps `_renderId`
    * up front so any concurrent render that awaited through ours detects it
    * has been superseded and bails before touching the DOM.
    *
@@ -1069,7 +1259,14 @@ class Component extends HTMLElement {
     if (isLit) {
       this._applyLitRender(result as TemplateResult | typeof nothing);
     } else {
-      this._applyStringRender((result as string).trim());
+      const markup = (result as string).trim();
+
+      // The component may show the markup itself (in place, say); when it
+      // doesn't, it replaces the content.
+      if (this.applyRender(markup) !== true) {
+        this._applyStringRender(markup);
+      }
+
       restoreFocusAndScroll?.();
     }
 
@@ -1078,6 +1275,22 @@ class Component extends HTMLElement {
     // Refresh @Listen handlers after the render: selector-targeted listeners
     // may have pointed at nodes this render replaced, so they're re-resolved,
     // while host/window/document listeners (and fired one-shots) stay put.
+    this._syncListenersAfterRender();
+
+    await callAsync(this.didRender, this);
+  }
+
+  /**
+   * Stands in for the render of a reconnection whose component keeps its
+   * children (`keepChildrenOnReconnect()`): the DOM stays as it is, a render
+   * still under way from before the move is superseded (as the reconnection's
+   * own render would supersede it), and the `@Listen` bindings and
+   * `didRender()` run as after a render that leaves the DOM alone.
+   *
+   * @internal
+   */
+  protected async _keepChildren(): Promise<void> {
+    this._renderId++;
     this._syncListenersAfterRender();
 
     await callAsync(this.didRender, this);
@@ -1554,6 +1767,15 @@ class Component extends HTMLElement {
    * overriding this. If you do override it, call `super.connectedCallback()`
    * so the lifecycle keeps working.
    *
+   * When the element leaves the page before its mount finished, the mount
+   * stops at its next step: no render after a `willMount()` that was still
+   * running, no `didMount()` or `didReconnect()` after a render that was,
+   * and the element isn't made ready (no `ready()` callbacks, no
+   * `pandora:ready`). The next connection mounts it, with `didMount()` if
+   * the first mount never got that far. A connection that begins while an
+   * earlier one's `didMount()` still runs runs `didReconnect()`: `didMount()`
+   * is called once.
+   *
    * @example
    * async connectedCallback() {
    *   await super.connectedCallback();
@@ -1563,6 +1785,11 @@ class Component extends HTMLElement {
   async connectedCallback(): Promise<void> {
     const ctor = this.constructor as typeof Component;
     const tag = ctor.tag;
+    const connection = ++this._connectionId;
+
+    // Whether the element left the page (and maybe came back) since this
+    // connection began: then this connection stops, and the next one mounts.
+    const ended = (): boolean => connection !== this._connectionId;
 
     try {
       this._connected = true;
@@ -1590,9 +1817,18 @@ class Component extends HTMLElement {
         }
       }
 
-      const firstMount = !this._hasBeenMounted;
+      // A connection that begins while an earlier one's didMount() still
+      // runs (a move during an async didMount()) is a reconnection.
+      const firstMount = !this._didMountStarted;
 
-      if (firstMount) {
+      if (!firstMount) {
+        this._hasBeenMounted = true;
+      }
+
+      // Only on the first connection: a first mount that ended early may
+      // have rendered over the markup the page wrote.
+      if (!this._hasBeenConnected) {
+        this._hasBeenConnected = true;
         this._children = this.innerHTML.trim();
         this._assignValuesBeforeUpgrade();
       }
@@ -1627,7 +1863,22 @@ class Component extends HTMLElement {
       }
 
       await this.willMount();
-      await this._render();
+
+      if (ended()) {
+        return;
+      }
+
+      // A component that keeps its children on a reconnection isn't
+      // rendered again (see keepChildrenOnReconnect()).
+      if (firstMount || !this.keepChildrenOnReconnect()) {
+        await this._render();
+      } else {
+        await this._keepChildren();
+      }
+
+      if (ended()) {
+        return;
+      }
 
       // Flip the init-render gate now that the first render has landed. From
       // here on, reactive writes in `didMount` / `didReconnect` and beyond
@@ -1636,6 +1887,7 @@ class Component extends HTMLElement {
       this._initRenderDone = true;
 
       if (firstMount) {
+        this._didMountStarted = true;
         await this.didMount();
       } else {
         // On reconnect we deliberately call `didReconnect` instead of
@@ -1647,6 +1899,12 @@ class Component extends HTMLElement {
       // We set `_hasBeenMounted` after `didMount` finishes so that
       // `isFirstMount` remains `true` for the entire duration of that hook.
       this._hasBeenMounted = true;
+
+      // Left during didMount() or didReconnect(): it has mounted, so the
+      // next connection runs didReconnect(), but it isn't ready off the page.
+      if (ended()) {
+        return;
+      }
 
       this._isReady = true;
 
@@ -1696,6 +1954,7 @@ class Component extends HTMLElement {
     // leave the component unable to queue renders.
     this._connected = false;
     this._isReady = false;
+    this._connectionId++;
     this._stopCountingAsConnected();
 
     try {
@@ -2000,14 +2259,13 @@ class Component extends HTMLElement {
   }
 
   /**
-   * Re-cycles only the selector-targeted (`dynamic`) listeners after a
-   * re-render. Their target nodes may have been replaced by the new markup, so
-   * we detach the stale bindings and resolve fresh ones — while leaving host,
-   * window, and document listeners (and any already-fired one-shots) in place.
+   * Takes the selector-targeted (`dynamic`) bindings off the elements they
+   * were attached to, and out of `_activeListeners`. Host, window and
+   * document bindings stay, and so does the record of fired one-shots.
    *
    * @internal
    */
-  protected _refreshDynamicListeners(): void {
+  protected _detachDynamicListeners(): void {
     const stable: typeof this._activeListeners = [];
 
     for (const active of this._activeListeners) {
@@ -2019,6 +2277,18 @@ class Component extends HTMLElement {
     }
 
     this._activeListeners = stable;
+  }
+
+  /**
+   * Re-cycles only the selector-targeted (`dynamic`) listeners after a
+   * re-render. Their target nodes may have been replaced by the new markup, so
+   * we detach the stale bindings and resolve fresh ones — while leaving host,
+   * window, and document listeners (and any already-fired one-shots) in place.
+   *
+   * @internal
+   */
+  protected _refreshDynamicListeners(): void {
+    this._detachDynamicListeners();
 
     const listeners = this._listenerMetadata();
 
@@ -2036,11 +2306,18 @@ class Component extends HTMLElement {
   /**
    * Attaches `@Listen` bindings after a render: the full set on the first
    * render of a connection, and only the selector-targeted ones on later
-   * re-renders (whose nodes the render may have replaced).
+   * re-renders (whose nodes the render may have replaced). A render that
+   * finishes after the element left the page attaches nothing:
+   * `disconnectedCallback()` has already taken the bindings down, and the
+   * next connection's first render attaches them again.
    *
    * @internal
    */
   protected _syncListenersAfterRender(): void {
+    if (!this._connected) {
+      return;
+    }
+
     if (this._listenersAttached) {
       this._refreshDynamicListeners();
     } else {

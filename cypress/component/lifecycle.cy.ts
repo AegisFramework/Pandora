@@ -4,8 +4,45 @@
  * on @State mutations. The remove-then-append dance simulates a real DOM move
  * so the framework can tell first-connect from later ones.
  */
-import { Component, html, Register, State } from '../../src/index';
+import { Component, html, Listen, Register, Registry, State } from '../../src/index';
 import { uniqueTag } from '../support/component';
+
+/** A promise and the function that resolves it, for a test to hold a lifecycle step open. */
+interface Gate {
+  promise: Promise<void>;
+  open: () => void;
+}
+
+const gate = (): Gate => {
+  let open: () => void = () => {};
+
+  const promise = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+
+  return { promise, open };
+};
+
+const root = (): HTMLElement => document.querySelector<HTMLElement>('[data-cy-root]')!;
+
+/** Removes `element` and puts it back where it was: a move, as the browser sees it. */
+const move = (element: Element): void => {
+  const parent = element.parentElement!;
+
+  element.remove();
+  parent.appendChild(element);
+};
+
+/** The `firstMount` of every `pandora:ready` the element sends. */
+const recordReadyEvents = (element: Element): boolean[] => {
+  const firstMounts: boolean[] = [];
+
+  element.addEventListener('pandora:ready', (event) => {
+    firstMounts.push((event as CustomEvent<{ firstMount: boolean }>).detail.firstMount);
+  });
+
+  return firstMounts;
+};
 
 describe('Component lifecycle', () => {
   it('didMount fires exactly once, on the first connect', () => {
@@ -253,6 +290,440 @@ describe('Component lifecycle', () => {
 
     cy.wait(50).then(() => {
       expect(didUnmountFired).to.be.true;
+    });
+  });
+
+  describe('keepChildrenOnReconnect()', () => {
+    it('brings a moved component back with its children, without rendering it', () => {
+      const tag = uniqueTag('keep-children');
+      const calls: string[] = [];
+
+      @Register(tag)
+      class ChatLog extends Component {
+        render() {
+          calls.push('render');
+          return '<ol class="messages"></ol>';
+        }
+
+        didRender() {
+          calls.push('didRender');
+        }
+
+        didReconnect() {
+          calls.push('didReconnect');
+        }
+
+        @Listen('click', { target: '.messages' })
+        onMessages() {
+          calls.push('click');
+        }
+
+        protected override keepChildrenOnReconnect(): boolean {
+          return true;
+        }
+      }
+
+      let list: Element | null = null;
+
+      cy.mount(tag);
+
+      cy.then(() => {
+        const log = document.querySelector(tag) as ChatLog;
+
+        list = log.querySelector('.messages');
+        list!.insertAdjacentHTML('beforeend', '<li>Hello</li>');
+        calls.length = 0;
+        move(log);
+      });
+
+      cy.get(tag).should(($log) => {
+        expect(($log[0] as ChatLog).isReady).to.equal(true);
+      });
+
+      cy.then(() => {
+        const log = document.querySelector(tag) as ChatLog;
+
+        expect(log.querySelector('.messages')).to.equal(list);
+        expect(log.querySelector('.messages li')?.textContent).to.equal('Hello');
+
+        log.querySelector<HTMLElement>('.messages')!.click();
+
+        expect(calls).to.deep.equal(['didRender', 'didReconnect', 'click']);
+      });
+    });
+
+    it('is asked on each reconnection, and a component that says no is rendered again', () => {
+      const tag = uniqueTag('keep-children');
+      let keep = true;
+
+      @Register(tag)
+      class ChatLog extends Component {
+        render() {
+          return '<ol class="messages"></ol>';
+        }
+
+        protected override keepChildrenOnReconnect(): boolean {
+          return keep;
+        }
+      }
+
+      cy.mount(tag);
+
+      cy.then(() => {
+        const log = document.querySelector(tag) as ChatLog;
+
+        log.querySelector('.messages')!.insertAdjacentHTML('beforeend', '<li>Hello</li>');
+        move(log);
+      });
+
+      cy.get(tag).should(($log) => {
+        expect(($log[0] as ChatLog).isReady).to.equal(true);
+      });
+
+      cy.then(() => {
+        expect(document.querySelectorAll(`${tag} li`)).to.have.length(1);
+
+        keep = false;
+        move(document.querySelector(tag)!);
+      });
+
+      cy.get(tag).should(($log) => {
+        expect(($log[0] as ChatLog).isReady).to.equal(true);
+        expect($log[0].querySelectorAll('li')).to.have.length(0);
+      });
+    });
+
+    it('leaves every other render alone, a forceRender() in didReconnect() and a state change included', () => {
+      const tag = uniqueTag('keep-children');
+
+      @Register(tag)
+      class ChatLog extends Component {
+        @State() title = 'Chat';
+
+        redrawWhenBack = false;
+
+        render() {
+          return `<h2>${this.title}</h2><ol class="messages"></ol>`;
+        }
+
+        async didReconnect() {
+          if (this.redrawWhenBack) {
+            await this.forceRender();
+          }
+        }
+
+        protected override keepChildrenOnReconnect(): boolean {
+          return true;
+        }
+      }
+
+      cy.mount(tag);
+
+      cy.then(() => {
+        const log = document.querySelector(tag) as ChatLog;
+
+        log.querySelector('.messages')!.insertAdjacentHTML('beforeend', '<li>Hello</li>');
+        log.redrawWhenBack = true;
+        move(log);
+      });
+
+      cy.get(tag).should(($log) => {
+        expect(($log[0] as ChatLog).isReady).to.equal(true);
+        expect($log[0].querySelectorAll('li')).to.have.length(0);
+      });
+
+      cy.then(() => {
+        const log = document.querySelector(tag) as ChatLog;
+
+        log.querySelector('.messages')!.insertAdjacentHTML('beforeend', '<li>Hello</li>');
+        log.title = 'Messages';
+      });
+
+      cy.get(`${tag} h2`).should('have.text', 'Messages').then(() => {
+        expect(document.querySelectorAll(`${tag} li`)).to.have.length(0);
+      });
+    });
+  });
+
+  describe('an element that leaves the page before its mount finished', () => {
+    it('doesn\'t run didMount() or become ready when its first render lands after it left', () => {
+      const tag = uniqueTag('left-early');
+      const calls: string[] = [];
+      const renderGate = gate();
+
+      @Register(tag)
+      class Slow extends Component {
+        async render() {
+          calls.push('render');
+          await renderGate.promise;
+
+          return '<p>late</p>';
+        }
+
+        didMount() {
+          calls.push('didMount');
+        }
+      }
+
+      const element = document.createElement(tag) as Slow;
+      const readyEvents = recordReadyEvents(element);
+      const mounted: Element[] = [];
+      let stopObserving: (() => void) | undefined;
+
+      element.ready(() => calls.push('ready()'));
+
+      cy.then(() => {
+        stopObserving = Registry.onMount((component) => {
+          if (component === element) {
+            mounted.push(component);
+          }
+        });
+
+        root().appendChild(element);
+      });
+
+      cy.wrap(null).should(() => {
+        expect(calls).to.deep.equal(['render']);
+      });
+
+      cy.then(() => {
+        element.remove();
+        renderGate.open();
+      });
+
+      cy.wait(20);
+
+      cy.then(() => {
+        stopObserving?.();
+
+        expect(element.innerHTML).to.equal('<p>late</p>');
+        expect(calls).to.deep.equal(['render']);
+        expect(element.isReady).to.equal(false);
+        expect(readyEvents).to.deep.equal([]);
+        expect(mounted).to.deep.equal([]);
+      });
+    });
+
+    it('mounts on its next connection, with didMount(), and keeps the page\'s markup as its slot content', () => {
+      const tag = uniqueTag('left-early');
+      const calls: string[] = [];
+      const renderGate = gate();
+
+      @Register(tag)
+      class Slow extends Component {
+        async render() {
+          calls.push('render');
+          await renderGate.promise;
+
+          return '<p>late</p><slot></slot>';
+        }
+
+        didMount() {
+          calls.push('didMount');
+        }
+
+        didReconnect() {
+          calls.push('didReconnect');
+        }
+      }
+
+      const element = document.createElement(tag) as Slow;
+      const readyEvents = recordReadyEvents(element);
+
+      element.innerHTML = '<b>page</b>';
+      element.ready(() => calls.push('ready()'));
+
+      cy.then(() => {
+        root().appendChild(element);
+      });
+
+      cy.wrap(null).should(() => {
+        expect(calls).to.deep.equal(['render']);
+      });
+
+      cy.then(() => {
+        element.remove();
+        renderGate.open();
+      });
+
+      cy.wait(20);
+
+      cy.then(() => {
+        expect(element.innerHTML).to.equal('<p>late</p><b>page</b>');
+
+        root().appendChild(element);
+      });
+
+      cy.wrap(null).should(() => {
+        expect(element.isReady).to.equal(true);
+      });
+
+      cy.then(() => {
+        expect(calls).to.deep.equal(['render', 'render', 'didMount', 'ready()']);
+        expect(readyEvents).to.deep.equal([true]);
+        expect(element.isFirstMount).to.equal(false);
+        expect(element.slotContent).to.equal('<b>page</b>');
+        expect(element.innerHTML).to.equal('<p>late</p><b>page</b>');
+      });
+    });
+
+    it('mounts once, on the connection it ends up in, when it moves while willMount() runs', () => {
+      const tag = uniqueTag('left-early');
+      const calls: string[] = [];
+      const willMountGate = gate();
+
+      @Register(tag)
+      class SlowStart extends Component {
+        async willMount() {
+          calls.push('willMount');
+          await willMountGate.promise;
+        }
+
+        render() {
+          calls.push('render');
+          return '<p>ok</p>';
+        }
+
+        didMount() {
+          calls.push('didMount');
+        }
+
+        didReconnect() {
+          calls.push('didReconnect');
+        }
+      }
+
+      const element = document.createElement(tag) as SlowStart;
+      const readyEvents = recordReadyEvents(element);
+
+      cy.then(() => {
+        root().appendChild(element);
+        move(element);
+        willMountGate.open();
+      });
+
+      cy.wrap(null).should(() => {
+        expect(element.isReady).to.equal(true);
+      });
+
+      cy.wait(20);
+
+      cy.then(() => {
+        expect(calls).to.deep.equal(['willMount', 'willMount', 'render', 'didMount']);
+        expect(readyEvents).to.deep.equal([true]);
+      });
+    });
+
+    it('isn\'t ready off the page when it left during didMount(), and comes back with didReconnect()', () => {
+      const tag = uniqueTag('left-early');
+      const calls: string[] = [];
+      const didMountGate = gate();
+
+      @Register(tag)
+      class SlowSetup extends Component {
+        render() {
+          return '<p>ok</p>';
+        }
+
+        async didMount() {
+          calls.push('didMount');
+          await didMountGate.promise;
+        }
+
+        didReconnect() {
+          calls.push('didReconnect');
+        }
+      }
+
+      const element = document.createElement(tag) as SlowSetup;
+      const readyEvents = recordReadyEvents(element);
+
+      cy.then(() => {
+        root().appendChild(element);
+      });
+
+      cy.wrap(null).should(() => {
+        expect(calls).to.deep.equal(['didMount']);
+      });
+
+      cy.then(() => {
+        element.remove();
+        didMountGate.open();
+      });
+
+      cy.wait(20);
+
+      cy.then(() => {
+        expect(element.isReady).to.equal(false);
+        expect(element.isFirstMount).to.equal(false);
+        expect(readyEvents).to.deep.equal([]);
+
+        root().appendChild(element);
+      });
+
+      cy.wrap(null).should(() => {
+        expect(element.isReady).to.equal(true);
+      });
+
+      cy.then(() => {
+        expect(calls).to.deep.equal(['didMount', 'didReconnect']);
+        expect(readyEvents).to.deep.equal([false]);
+      });
+    });
+
+    it('runs didMount() once when it moves while didMount() runs: the new connection runs didReconnect()', () => {
+      const tag = uniqueTag('left-early');
+      const calls: string[] = [];
+      const didMountGate = gate();
+
+      @Register(tag)
+      class SlowSetup extends Component {
+        render() {
+          return '<p>ok</p>';
+        }
+
+        async didMount() {
+          calls.push('didMount');
+          await didMountGate.promise;
+        }
+
+        didReconnect() {
+          calls.push(`didReconnect, first mount: ${this.isFirstMount}`);
+        }
+      }
+
+      const element = document.createElement(tag) as SlowSetup;
+      const readyEvents = recordReadyEvents(element);
+
+      cy.then(() => {
+        root().appendChild(element);
+      });
+
+      cy.wrap(null).should(() => {
+        expect(calls).to.deep.equal(['didMount']);
+      });
+
+      // The new connection doesn't wait for the first one's didMount().
+      cy.then(() => {
+        move(element);
+      });
+
+      cy.wrap(null).should(() => {
+        expect(element.isReady).to.equal(true);
+      });
+
+      cy.then(() => {
+        didMountGate.open();
+      });
+
+      cy.wait(20);
+
+      cy.then(() => {
+        expect(calls).to.deep.equal(['didMount', 'didReconnect, first mount: false']);
+        expect(readyEvents).to.deep.equal([false]);
+        expect(element.isReady).to.equal(true);
+        expect(element.isFirstMount).to.equal(false);
+      });
     });
   });
 });

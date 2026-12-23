@@ -597,8 +597,8 @@ Initial classes are applied on `connectedCallback`, and subsequent updates react
 | Property | Type | Description |
 |----------|------|-------------|
 | `isConnected` | `boolean` | True when in the DOM. Flips as soon as the element is inserted or removed, like the native property. |
-| `isReady` | `boolean` | True once the render and `didMount` / `didReconnect` of the current connection complete; false again as soon as the element is removed |
-| `isFirstMount` | `boolean` | True until first mount completes |
+| `isReady` | `boolean` | True once the render and `didMount` / `didReconnect` of the current connection complete; false again as soon as the element is removed, and never true while it's off the page |
+| `isFirstMount` | `boolean` | True until first mount completes (until `didMount` has run, on whichever connection got that far), or until the element connects again while `didMount` still runs |
 | `slotContent` | `string` | Original `innerHTML` captured before first render |
 
 ### Rendering
@@ -611,6 +611,9 @@ Initial classes are applied on `connectedCallback`, and subsequent updates react
 | `ready(callback)` | `(() => void) => void` | Call after component is mounted. Fires immediately (via microtask) if already mounted. |
 | `static template` | `string \| ((self) => TemplateValue)` | External template; setting it auto-re-renders mounted instances |
 | `static keepFocusAndScroll` | `boolean` (default `false`) | String renders give focus and scroll positions back to the new elements. See [Focus and Scroll in String Renders](#focus-and-scroll-in-string-renders) |
+| `protected applyRender(markup)` | `(string) => boolean \| void` | Override to apply a string render yourself (in place, say) and return `true`; Pandora then skips replacing the content. See [Applying a String Render Yourself](#applying-a-string-render-yourself) |
+| `protected keepChildrenOnReconnect()` | `() => boolean` (default `false`) | Override to return `true` and a reconnection (a move) doesn't render the component again: its children stay as they are. See [Keeping Children When the Element Moves](#keeping-children-when-the-element-moves) |
+| `protected resetRender()` | `() => void` | Empties the content and lit-html's record of it, so the next render draws everything anew. See [Starting a Render Over](#starting-a-render-over) |
 
 ### Styles
 
@@ -683,13 +686,23 @@ Lifecycle hooks can be sync or `async` -- Pandora awaits whatever they return be
 | `willUnmount()` | Before removal | Save state, cancel pending requests |
 | `didUnmount()` | After removal | Final cleanup |
 
+### Leaving the Page While Mounting
+
+The hooks are async, so an element can leave the page before its mount has finished: it's removed in the same tick it was added, or while an async `willMount()`, `render()` or `didMount()` waits. The mount then stops at its next step, and the next connection takes over:
+
+- no render, when the element left while `willMount()` ran;
+- no `didMount()` or `didReconnect()`, when it left while the render ran (a render already under way still lands, on the detached element);
+- when it left while `didMount()` or `didReconnect()` ran, the hook finishes, but the element isn't made ready.
+
+An element that left this way isn't ready while it's off the page: `isReady` stays `false`, and `ready()` callbacks, `pandora:ready` and `Registry.onMount` wait for a connection that finishes. That connection runs `didMount()` if no earlier one called it, and `didReconnect()` otherwise. `didMount()` runs once: an element moved while an async `didMount()` waits comes back with `didReconnect()` (and `isFirstMount` is `false` from then on), which doesn't wait for that `didMount()` to finish. `willMount()` runs on every connection, and `willUnmount()` on every removal, so set up in `willMount()` what `willUnmount()` takes down.
+
 ### Lifecycle Events
 
 Components dispatch DOM events after mount completes and before teardown, which bubble up through the tree and cross shadow DOM boundaries (`bubbles: true, composed: true`). That lets outside code react to component lifecycle without subclassing.
 
 | Event | When | `event.detail` |
 |-------|------|----------------|
-| `pandora:ready` | After `didMount` (first mount) or `didReconnect` (later connects) completes | `{ firstMount: boolean, tag: string }` |
+| `pandora:ready` | After `didMount` (first mount) or `didReconnect` (later connects) completes, on a connection the element is still in | `{ firstMount: boolean, tag: string }` |
 | `pandora:unmount` | Before `willUnmount` runs | `{ tag: string }` |
 
 ```javascript
@@ -1744,6 +1757,101 @@ class ChoiceList extends Component {
 lit-html renders update the elements they already have, so they keep focus and scroll on their own.
 
 It's off by default because a component that already moves focus itself after a render (in `didRender()`) expects the render to have taken it.
+
+### Applying a String Render Yourself
+
+Pandora applies a string render by replacing the component's content with it. To apply it another way, for example by updating the elements already on the page so a screen reader or a CSS transition keeps following them, override `applyRender(markup)` and return `true`: Pandora then leaves the DOM to you. Return nothing (or `false`) and Pandora replaces the content as usual, so you can handle only the renders you know how to.
+
+```typescript
+@Register('score-board')
+class ScoreBoard extends Component {
+  @State() score = 0;
+
+  render() {
+    return `<output class="score">${this.score}</output>`;
+  }
+
+  // Only the number changes: update it in the element on the page.
+  protected override applyRender(markup: string): boolean {
+    const output = this.query('.score');
+
+    if (output === null) {
+      return false; // the first render: let Pandora write the markup
+    }
+
+    output.textContent = String(this.score);
+    return true;
+  }
+}
+```
+
+- **When it runs:** on every render whose result is a string, after the [render middleware](#middleware) has shaped it. lit-html templates don't come here: they update the elements they drew already.
+- **What still runs:** focus and scroll come back (with `keepFocusAndScroll`), `@Listen` bindings aimed at elements inside the component are attached to the elements there now, and `didRender()` runs, whichever way the markup was applied.
+- **The markup** is trimmed; an empty string asks for empty content. When you apply it yourself, you also do what Pandora would: put `slotContent` where the markup has a `<slot>`, and write to the shadow root in a `ShadowComponent`. After an `` html`` `` render, Pandora empties the content before calling it.
+- **Keep it synchronous:** `applyRender()` returns `true` or nothing, not a promise.
+
+### Keeping Children When the Element Moves
+
+Moving an element is removing it and connecting it again, and Pandora renders it on each connection to show what changed while it was away. A string render replaces every child, so what the children held beyond the markup is lost: elements the component added by hand, text typed into a field, a scroll position, a video that was playing. Override `keepChildrenOnReconnect()` to return `true`, and that render doesn't happen:
+
+```typescript
+@Register('chat-log')
+class ChatLog extends Component {
+  render() {
+    return '<ol class="chat-log__messages"></ol>';
+  }
+
+  addMessage(text: string) {
+    const item = document.createElement('li');
+    item.textContent = text;
+    this.query('.chat-log__messages')?.append(item);
+  }
+
+  // A move keeps the messages, as long as the list is still there.
+  protected override keepChildrenOnReconnect(): boolean {
+    return this.query('.chat-log__messages') !== null;
+  }
+}
+```
+
+- **When it's asked:** on each reconnection, after `willMount()`. The first connection always renders.
+- **What happens when it says `true`:** `render()` isn't called and the children stay as they are. `@Listen` bindings are attached again and `didRender()` runs, then `didReconnect()`, where you show what changed while the element was away.
+- **Every other render is applied as usual:** one a state change queues, a `forceRender()` (even one in `didReconnect()`), a new static `template`.
+
+### Starting a Render Over
+
+An `` html`` `` render updates the elements it drew in place, and leaves alone what other code added among them. That's usually what you want, a move included. When the component should start over instead, call `resetRender()`: it empties the content (the shadow root in a `ShadowComponent`) and lit-html's record of it, and the next render draws everything anew. It doesn't render by itself.
+
+```typescript
+@Register('game-stage')
+class GameStage extends Component {
+  @State() scene = 'park';
+
+  gameEndedWhileAway = false;
+
+  render() {
+    return html`<div class="stage">${this.scene}</div>`;
+  }
+
+  // Back on the page after its game ended: what the story added to the
+  // stage belongs to that game, so the stage is drawn anew.
+  async willMount() {
+    if (!this.isFirstMount && this.gameEndedWhileAway) {
+      this.resetRender();
+    }
+  }
+
+  // A move keeps the stage, unless willMount() just emptied it.
+  protected override keepChildrenOnReconnect(): boolean {
+    return this.query('.stage') !== null;
+  }
+}
+```
+
+- **`@Listen` bindings** aimed at elements inside the component (a `target` selector) come off the removed elements at once, even when no render follows right away, and the next render attaches them to the new elements. Those on the host, `window` or `document` stay.
+- **In `willMount()`** it starts that connection's render over. Pandora asks `keepChildrenOnReconnect()` afterwards, so a component that keeps its children should look for an element of its content there, as above: one that always says `true` would keep the empty content.
+- **String renders** replace the content anyway, but start over too: `applyRender()` finds nothing to update, and Pandora writes the markup with `slotContent`.
+- **A component whose `render()` returns nothing** has nothing to draw again, and stays empty.
 
 ### Static Template
 

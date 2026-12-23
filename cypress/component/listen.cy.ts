@@ -215,6 +215,116 @@ describe('@Listen decorator', () => {
     });
   });
 
+  describe('a component removed before its first render finished', () => {
+    const root = (): HTMLElement => document.querySelector<HTMLElement>('[data-cy-root]')!;
+
+    /** A component whose first render waits until the test calls `finishRender()`. */
+    interface SlowComponent {
+      tag: string;
+      renderStarted: () => boolean;
+      finishRender: () => void;
+    }
+
+    const defineSlowComponent = (calls: string[]): SlowComponent => {
+      const tag = uniqueTag('listen-slow');
+      let renders = 0;
+      let finishRender: () => void = () => {};
+
+      const rendered = new Promise<void>((resolve) => {
+        finishRender = resolve;
+      });
+
+      @Register(tag)
+      class Slow extends Component {
+        @Listen('resize', { target: 'window' })
+        onWindow() {
+          calls.push('window');
+        }
+
+        @Listen('keydown', { target: 'document' })
+        onDocument() {
+          calls.push('document');
+        }
+
+        async render() {
+          renders++;
+          await rendered;
+
+          return html`<span>slow</span>`;
+        }
+      }
+
+      return { tag, renderStarted: () => renders > 0, finishRender };
+    };
+
+    /** Puts the element on the page, and takes it off while its first render waits. */
+    const removeWhileRendering = (element: Element, slow: SlowComponent): void => {
+      cy.then(() => {
+        root().appendChild(element);
+      });
+
+      cy.wrap(null).should(() => {
+        expect(slow.renderStarted()).to.equal(true);
+      });
+
+      cy.then(() => {
+        element.remove();
+        slow.finishRender();
+      });
+
+      cy.wait(20);
+    };
+
+    const dispatchWindowAndDocumentEvents = (): void => {
+      window.dispatchEvent(new Event('resize'));
+      document.dispatchEvent(new KeyboardEvent('keydown'));
+    };
+
+    it('leaves no window or document listener behind', () => {
+      const calls: string[] = [];
+      const slow = defineSlowComponent(calls);
+
+      removeWhileRendering(document.createElement(slow.tag), slow);
+
+      cy.then(() => {
+        dispatchWindowAndDocumentEvents();
+
+        expect(calls).to.deep.equal([]);
+      });
+    });
+
+    it('listens again, once, when it comes back', () => {
+      const calls: string[] = [];
+      const slow = defineSlowComponent(calls);
+      const element = document.createElement(slow.tag) as Component;
+
+      removeWhileRendering(element, slow);
+
+      // The first connection's late render didn't make the element ready, so
+      // it's ready once the second connection has rendered.
+      cy.then(() => {
+        expect(element.isReady).to.equal(false);
+
+        root().appendChild(element);
+      });
+
+      cy.wrap(null).should(() => {
+        expect(element.isReady).to.equal(true);
+      });
+
+      cy.then(() => {
+        dispatchWindowAndDocumentEvents();
+
+        expect(calls).to.deep.equal(['window', 'document']);
+
+        element.remove();
+        dispatchWindowAndDocumentEvents();
+
+        expect(calls).to.deep.equal(['window', 'document']);
+      });
+    });
+  });
+
   describe('delegation', () => {
     const root = (): HTMLElement => document.querySelector<HTMLElement>('[data-cy-root]')!;
 
